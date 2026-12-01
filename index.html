@@ -161,7 +161,7 @@
   </div>
   <div class="tip">实时最新价 · 新浪/腾讯双通道每 15 秒刷新 · 起始价按节点定时更新</div>
   <div class="tip">双绿灯，全部品种均为实时；红灯异常时，部分品种降级为延时</div>
-  <div class="tip" id="tipMark">「起始时间」列 = 该品种实际取到那一笔价的时刻（成交稀疏的品种会比整点早或晚几分钟，属正常）·只有"这行的价确实是旧时刻的"才标出时刻（如「分时 14:11」）·三条实时路都没拿到时标「缓存」·「切月中」= 经主连/锚合约昨结交叉验证确认实时口径与起始价口径不一致（主力合约换月拉锯中），该行涨跌幅是混口径、暂不可信，下一轮云端重锚自愈</div>
+  <div class="tip" id="tipMark">「起始时间」列 = 该品种起始价对应的截止节点（10:15 / 11:30 / 15:00 / 23:00 / 02:30 等指定时点；节点前几分钟无成交时价格相同，仍显示节点）·只有"最新价确实是旧时刻的"才标出时刻（如「分时 14:11」）·三条实时路都没拿到时标「缓存」·「切月中」= 经主连/锚合约昨结交叉验证确认实时口径与起始价口径不一致（主力合约换月拉锯中），该行涨跌幅是混口径、暂不可信，下一轮云端重锚自愈</div>
 </div>
 
 <script>
@@ -234,7 +234,10 @@ var TX_MS = 15000;        /* 最新价刷新间隔（毫秒） */
 var JSON_MS = 60000;      /* data.json 检查间隔（毫秒） */
 var FETCH_TIMEOUT_MS = 12000; /* 活跃 fetch 轮询的应用层超时，防止忙碌锁永久卡死 */
 var DATA_CACHE_STALE_MS = 7200000; /* 本地起始价只作 2 小时内的秒开缓存；权威值仍由 data.json 决定 */
-var UI_VER = '2.28';      /* v2.28（2026-11-27）：轮询超时自愈、旧起始价缓存拦截；云端修铁矿同值误标 ——
+var UI_VER = '2.29';      /* v2.29（2026-12-01）：「起始时间」列只显示指定的截止节点（10:15 / 11:30 /
+                             15:00 / 23:00 / 02:30…）—— 节点前几分钟同价无成交时不再显示 10:13 之类
+                             的成交时刻；云端行与前端补档行同口径（fetch v1.27 配套）。
+                             ---------- v2.28（2026-11-27）：轮询超时自愈、旧起始价缓存拦截；云端修铁矿同值误标 ——
                              fetch 永不返回会让 jsonBusy/txBusy 等永久为 true，后续轮询全部跳过；
                              统一在响应正文读取完成前保持 AbortController 超时，finally 必释放忙碌锁。
                              loadCache 同时校验 data.generated_at，旧起始价不与新实时价拼接。
@@ -628,11 +631,19 @@ function scheduleProbe(){
 
 /* ---------- 展示层：基准价来源 / 起始时间说真话 / 延时标记 ---------- */
 /* 基准价 ① 本页即时补档（整档统一，避免同一张表混源） ② 云端 data.json */
+/* v2.29（用户要求）：「起始时间」列显示【指定的截止节点】（10:15 / 11:30 / 15:00 /
+   23:00 / 02:30 …），不再显示"≤ 节点最后一笔"的成交时刻 —— 节点后无新成交时市场价
+   就是那一笔，10:13-10:15 同价却显示 10:13 只会让人以为少算了两分钟。
+   ref 为 "MM-DD HH:MM" 节点形态时一律用 ref；昨结 / 美股日期 / "16:35收" 等维持原样。 */
+var RE_NODE_REF = /^\d{2}-\d{2} \d{2}:\d{2}$/;
+function refShownOf(r){
+  return RE_NODE_REF.test(r.ref || '') ? r.ref : (r.ref_actual || r.ref);
+}
 function baseQuoteOf(r){
   /* 美股三行（标普/道指/纳指）没有实时源：它们是"最近两个收盘价对比"的收盘口径，
      全天固定，不随盘中波动，也不参与补档/接管 —— 永远用云端值，且不打任何标记。 */
   if(!sinaCodeOf(r)){
-    return { close: r.close, ref: r.ref_actual || r.ref, mark: '', markTip: '', refTip: '' };
+    return { close: r.close, ref: refShownOf(r), mark: '', markTip: '', refTip: '' };
   }
   /* v2.16: 换月修正行（云端锚定法已按新合约口径给出基准价）——
      前端补档取的是主连口径，覆盖回去会再次失真，故换月行永远用云端值
@@ -641,7 +652,7 @@ function baseQuoteOf(r){
      · 穿越成功：ref=原时点（起始价=原时点的新合约价，口径无缝）
      · 穿越失败：ref='昨结'（起始价=新合约昨结；旧版 data.json 写的 '换月' 兼容迁移） */
   if(r.roll === 'fix'){
-    var _ref24 = (r.ref === '换月') ? '昨结' : (r.ref_actual || r.ref);  /* 旧版「换月」大字平滑迁移 */
+    var _ref24 = (r.ref === '换月') ? '昨结' : refShownOf(r);  /* 旧版「换月」大字平滑迁移 */
     var _tip24 = '主力合约换月，起始价已按新主力 ' + (r.ref_contract || '') + ' 口径修正';
     if(_ref24 === '昨结'){
       _tip24 += '：新合约分时取不到原时点价，起始价 = ' + (r.ref_contract || '新合约') +
@@ -658,10 +669,10 @@ function baseQuoteOf(r){
        云端那个 0.00%，看起来就是"这行没有计算数据"。云端值至少是同口径的真价，
        「起始时间」列会如实写出它取到哪一笔，比空着更能说明情况。 */
     if(v == null){
-      return { close: r.close, ref: r.ref_actual || r.ref, mark: '', markTip: '', refTip: '' };
+      return { close: r.close, ref: refShownOf(r), mark: '', markTip: '', refTip: '' };
     }
-    var a = refLive.actual[r.name];
-    var refTxt = a ? a.t : ((refLive.date || '').slice(5) + ' ' + refLive.node);
+    /* v2.29：补档行同样只显示节点时刻（refLive.actual 里的成交笔时刻仅留作诊断） */
+    var refTxt = (refLive.date || '').slice(5) + ' ' + refLive.node;
     /* 补档算出来的基准价与云端逐位一致（同源同口径），所以【不做任何标记】——
        标出来只会让人怀疑"这个数是不是临时的"。只有"算不出来"的情况才需要说明。 */
     return { close: v, ref: refTxt, mark: '', markTip: '', refTip: '' };
@@ -669,7 +680,7 @@ function baseQuoteOf(r){
   /* v2.13（用户要求）：取消 ※ 小标与悬停说明 ——「起始时间」列已经把真实取价笔显示出来了，
      看着时间就能明白，不需要额外小标。豆粕这类成交稀疏是正常现象（可容错），
      原糖这类"节点时刻还没开盘"也同样：时间列显示 15:30 一看就懂。 */
-  return { close: r.close, ref: r.ref_actual || r.ref, mark: '', markTip: '', refTip: '' };
+  return { close: r.close, ref: refShownOf(r), mark: '', markTip: '', refTip: '' };
 }
 /* ---------- 「切月中」：主连与起始价口径脱节的实时确证 ---------- */
 /* v2.22 曾用 ref_prev 与实时昨结直接比对；每日结算翻页会误报。

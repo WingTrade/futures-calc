@@ -4,7 +4,7 @@
  "title": "隔夜涨跌统计",
  "mode_desc": "隔夜",
  "ref_desc": "参考(有色01:00/贵金属02:30/其他23:00): 23:00→11-30 23:00  01:00→12-01 01:00  02:30→12-01 02:30",
- "ui": "2.28",
+ "ui": "2.29",
  "em_ok": false,
  "sina_ok": true,
  "kline_fail": 19,
@@ -173,8 +173,9 @@
    "note": "",
    "code": "hf_NID",
    "ref": "12-01 01:00",
-   "ref_actual": "12-01 00:59",
-   "gap_min": 1
+   "ref_actual": "12-01 01:00",
+   "gap_min": 1,
+   "ref_tick": "12-01 00:59"
   },
   {
    "name": "伦锡",
@@ -186,8 +187,9 @@
    "note": "",
    "code": "hf_SND",
    "ref": "12-01 01:00",
-   "ref_actual": "12-01 00:59",
-   "gap_min": 1
+   "ref_actual": "12-01 01:00",
+   "gap_min": 1,
+   "ref_tick": "12-01 00:59"
   },
   {
    "name": "美铜",
@@ -353,11 +355,12 @@
    "note": "",
    "code": "hf_FCPO",
    "ref": "11-30 23:00",
-   "ref_actual": "11-30 22:59",
+   "ref_actual": "11-30 23:00",
    "gap_min": 1,
    "ref_prev": 4264.0,
    "ref_prev_date": "2026-11-30",
-   "ref_contract": "FCPO2702"
+   "ref_contract": "FCPO2702",
+   "ref_tick": "11-30 22:59"
   },
   {
    "name": "新加坡铁矿石",
@@ -385,11 +388,12 @@
    "note": "",
    "code": "hf_RSS3",
    "ref": "11-30 23:00",
-   "ref_actual": "11-30 17:16",
+   "ref_actual": "11-30 23:00",
    "gap_min": 344,
    "ref_prev": 431.0,
    "ref_prev_date": "2026-11-30",
-   "ref_contract": "RSS32704"
+   "ref_contract": "RSS32704",
+   "ref_tick": "11-30 17:16"
   },
   {
    "name": "标准普尔",
