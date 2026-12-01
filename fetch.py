@@ -1,13 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-外盘涨跌统计 · 云端抓取脚本（GitHub Actions 版 v1.27）
+外盘涨跌统计 · 云端抓取脚本（GitHub Actions 版 v1.26）
 ======================================================
-  - 「起始时间」列统一显示指定的截止节点（v1.27，2026-12-01 用户要求）：
-      · 旧版 ref_actual 写的是"≤ 节点最后一笔的成交时刻"，成交稀疏的品种（伦锡 / 伦镍 /
-        马棕油…）10:13-10:15 价格相同却没有 10:14/10:15 的成交，页面显示 10:13。
-      · 现在 ref_actual 一律 = 节点时刻（10:15 / 11:30 / 15:00 / 23:00 / 02:30 …），
-        真实成交笔时刻另存 ref_tick，gap_min 保留。数值口径零改动。
-        前端 v2.29 配套：补档行与云端行同样只显示节点时刻。
   - 马棕油两个国内开盘前档位补强（v1.26，2026-11-27 用户要求）：
       · 13:30 前沿用 m1130 档：起始价=当日 11:30，最新价统计到 FCPO 12:30 午收；
         12:00 预触发轮若提前落地，显式等到 12:31:05 再抓，12:40 保险轮补漏。
@@ -2129,7 +2123,7 @@ def main():
         'ref_desc': ref_desc,
         # v2.16.1: 前端版本号 —— 页面拿它和自己内置的 UI_VER 比对，
         # 不一致就自动重载（解决"页面常驻打开时旧 JS 永远不更新"的问题）
-        'ui': '2.29',
+        'ui': '2.28',
         'em_ok': em_ok,
         'sina_ok': sina_ok,
         'kline_fail': kline_fail,
@@ -2139,28 +2133,6 @@ def main():
                       **{s: i['contract'] for s, i in contracts_now.items()}},
         'rows': rows,
     }
-    # ---------------- v1.27：「起始时间」列统一显示指定的截止节点 ----------------
-    # 用户口径：基准价取的是"≤ 节点的最后一笔"。节点时刻（10:15 / 11:30 / 15:00 / 23:00 /
-    # 02:30 …）之后没有新成交，市场价就是那一笔，节点时刻的价格 = 该笔价格。
-    # 旧版把最后一笔的成交时刻（如 10:13）写进 ref_actual 并被页面优先显示，
-    # 看起来像"少算了两分钟"。现在 ref_actual 一律 = 节点时刻；真实成交笔时刻另存
-    # ref_tick（说明用），gap_min 保留（= 节点前几分钟内无成交）。
-    _RE_NODE = re.compile(r'^(\d{2})-(\d{2}) (\d{2}):(\d{2})$')
-    _norm_n = 0
-    for row in rows:
-        if row.get('close') is None:
-            continue
-        m = _RE_NODE.match(row.get('ref') or '')
-        if not m:
-            continue   # 昨结 / "11-25美" / "16:35收" 等非节点形态不动
-        node_txt = row['ref']
-        if row.get('ref_actual') and row['ref_actual'] != node_txt:
-            row['ref_tick'] = row['ref_actual']      # 真实成交笔时刻（诊断用）
-            _norm_n += 1
-        row['ref_actual'] = node_txt
-    if _norm_n:
-        print(f'起始时间归一到节点: {_norm_n} 行（真实成交笔见 ref_tick）')
-
     out = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data.json')
     write_json_atomic(out, data)
     # v1.10: 顺带把"实际取价笔"的偏移情况打到日志里，方便一眼看出稀疏品种
