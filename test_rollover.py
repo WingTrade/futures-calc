@@ -112,8 +112,47 @@ class MonthKlineTests(unittest.TestCase):
             {'date': '2026-11-26', 'low': 105, 'high': 115},
         ]
         mock_get.return_value = 'var d=(' + json.dumps(arr) + ');'
+        from datetime import date as _date
         self.assertEqual(fetch.month_kline_range(
-            'FEF2701', now=datetime(2026, 11, 26, 21, 17)), (100.0, 115.0))
+            'FEF2701', now=datetime(2026, 11, 26, 21, 17)),
+            (100.0, 115.0, _date(2026, 11, 24), _date(2026, 11, 26)))
+
+    @patch('fetch.http_get')
+    def test_thin_contract_is_rejected_by_min_span(self, mock_get):
+        """v1.28 ①：薄合约（low==high）会让调用方 _pad17=0，任何 close 都触发修正。"""
+        arr = [
+            {'date': '2026-11-25', 'low': 100, 'high': 100},
+            {'date': '2026-11-26', 'low': 100, 'high': 100},
+        ]
+        mock_get.return_value = 'var d=(' + json.dumps(arr) + ');'
+        self.assertIsNone(fetch.month_kline_range(
+            'FEF2701', now=datetime(2026, 11, 26, 21, 17)),
+            '跨度为 0 的薄合约必须被拒，否则自检会系统性误判')
+
+    @patch('fetch.http_get')
+    def test_narrow_but_nonzero_span_is_also_rejected(self, mock_get):
+        """跨度 < 0.2%（与通道1/2 的 min_span 对齐）同样拒绝。"""
+        arr = [
+            {'date': '2026-11-25', 'low': 100.0, 'high': 100.1},
+            {'date': '2026-11-26', 'low': 100.0, 'high': 100.1},
+        ]
+        mock_get.return_value = 'var d=(' + json.dumps(arr) + ');'
+        self.assertIsNone(fetch.month_kline_range(
+            'FEF2701', now=datetime(2026, 11, 26, 21, 17)))
+
+    @patch('fetch.http_get')
+    def test_wide_enough_span_returns_date_bounds(self, mock_get):
+        """v1.28 ②：必须带回日期范围，供调用方校验参考点覆盖。"""
+        arr = [
+            {'date': '2026-11-25', 'low': 100, 'high': 110},
+            {'date': '2026-11-26', 'low': 102, 'high': 112},
+        ]
+        mock_get.return_value = 'var d=(' + json.dumps(arr) + ');'
+        lo, hi, first, last = fetch.month_kline_range(
+            'FEF2701', now=datetime(2026, 11, 26, 21, 17))
+        self.assertEqual((lo, hi), (100.0, 112.0))
+        self.assertEqual(first, datetime(2026, 11, 25).date())
+        self.assertEqual(last, datetime(2026, 11, 26).date())
 
 
 class AtomicWriteTests(unittest.TestCase):
@@ -261,7 +300,10 @@ class KlineRecheckIntegrationTests(unittest.TestCase):
                         'contract': 'FEF2701', 'prev_settle': 89.29, 'date': '2026-11-26'}}), \
                     patch('fetch.em_snapshot', return_value={}), \
                     patch('fetch.sina_minline_today', side_effect=minline), \
-                    patch('fetch.month_kline_range', return_value=(87.50, 89.35)), \
+                    patch('fetch.month_kline_range',
+                          return_value=(87.50, 89.35,
+                                        datetime(2026, 11, 25).date(),
+                                        datetime(2026, 11, 26).date())), \
                     patch('fetch.time.sleep'):
                 fetch.main()
             return json.loads((Path(td) / 'data.json').read_text(encoding='utf-8'))
@@ -772,6 +814,175 @@ class SpotSilverInheritanceTests(unittest.TestCase):
         self.assertNotEqual(row.get('close'), 45.9)
         self.assertNotIn('roll', row)
         self.assertNotIn('note', row.get('note') and '换月' or 'x')
+
+
+class CloseCaliberTableTests(unittest.TestCase):
+    """v1.28：起始价来源口径表 —— 仅作口径元数据文档，不参与任何判定分支。
+
+    曾考虑按口径让 v1.17 自检跳过非 intraday 品种，实测否决：
+    铁矿有既有回归测试断言它必须参与自检（v1.25 修复本身即铁矿事件），
+    日橡胶 day 档取当天日K收盘价本就落在区间内 —— 跳过只会丢掉保护。
+    """
+
+    def test_table_records_known_special_calibers(self):
+        self.assertEqual(fetch.CLOSE_CALIBER.get('日橡胶'), 'dailyk_close')
+        self.assertEqual(fetch.CLOSE_CALIBER.get('新加坡铁矿石'), 'dailyk_open')
+        self.assertEqual(fetch.CLOSE_CALIBER.get('伦敦银现货'), 'spot')
+        self.assertEqual(fetch.CLOSE_CALIBER.get('富时A50'), 'window')
+
+    def test_unregistered_varieties_have_no_entry(self):
+        for name in ('美白银', '美黄金', 'WTI原油', '美铜'):
+            with self.subTest(name=name):
+                self.assertNotIn(name, fetch.CLOSE_CALIBER)
+
+
+class GuardCloseCaliberTests(unittest.TestCase):
+    """v1.28：统一口径护栏（v1.23 美铜 -99% 事故的根治）。"""
+
+    def test_normal_deviation_passes_through(self):
+        v, ok = fetch.guard_close_caliber(100.0, 102.0)
+        self.assertTrue(ok)
+        self.assertEqual(v, 100.0)
+
+    def test_boundary_25pct_passes(self):
+        v, ok = fetch.guard_close_caliber(75.0, 100.0)
+        self.assertTrue(ok, '恰好 25% 不应被拦')
+        self.assertEqual(v, 75.0)
+
+    def test_cent_to_dollar_is_recovered_by_div100(self):
+        """美铜事故形态：618.873 美分未换算 vs 最新价 6.17 美元 → ÷100 还原。"""
+        v, ok = fetch.guard_close_caliber(618.873, 6.17)
+        self.assertTrue(ok, '应能 ÷100 还原，而不是直接拒绝')
+        self.assertAlmostEqual(v, 6.18873, places=5)
+
+    def test_dollar_to_cent_is_recovered_by_mul100(self):
+        v, ok = fetch.guard_close_caliber(6.18873, 618.873)
+        self.assertTrue(ok)
+        self.assertAlmostEqual(v, 618.873, places=3)
+
+    def test_unrecoverable_pollution_is_rejected(self):
+        """既不能 ×100 也不能 ÷100 还原 → 必须拒绝，绝不写入。"""
+        v, ok = fetch.guard_close_caliber(500.0, 100.0)
+        self.assertFalse(ok, '无法还原的口径污染必须被拒')
+        self.assertEqual(v, 500.0, '返回原值供调用方放弃')
+
+    def test_missing_last_cannot_be_verified_so_passes(self):
+        """两个快照源都失败时无从校验 → 放行（与 v1.16 现行行为一致）。"""
+        self.assertEqual(fetch.guard_close_caliber(500.0, None), (500.0, True))
+        self.assertEqual(fetch.guard_close_caliber(500.0, 0), (500.0, True))
+        self.assertEqual(fetch.guard_close_caliber(500.0, -1), (500.0, True))
+
+    def test_missing_close_passes(self):
+        self.assertEqual(fetch.guard_close_caliber(None, 100.0), (None, True))
+
+
+class RefPointCoveredTests(unittest.TestCase):
+    """v1.28（D-04 ②）：参考点覆盖校验 —— 纯函数，直接测。
+
+    原实现只校验【最新一根】日K的年龄，从不校验参考点是否真被这 n 根覆盖。
+    night_ref_point 可返回最多 20 天前的参考点 → 参考价必然落在最近 2 根日K
+    区间之外 → 原实现无条件触发自检，把老时点的价"修正"成当前价。
+    """
+
+    FIRST = datetime(2026, 12, 3).date()
+    LAST = datetime(2026, 12, 4).date()
+
+    def test_reference_inside_range_is_covered(self):
+        self.assertTrue(fetch.ref_point_covered(
+            datetime(2026, 12, 4, 23, 0), self.FIRST, self.LAST))
+
+    def test_reference_on_boundary_is_covered(self):
+        self.assertTrue(fetch.ref_point_covered(
+            datetime(2026, 12, 3, 0, 0), self.FIRST, self.LAST))
+        self.assertTrue(fetch.ref_point_covered(
+            datetime(2026, 12, 4, 23, 59), self.FIRST, self.LAST))
+
+    def test_reference_older_than_range_is_not_covered(self):
+        """20 天前的参考点 —— night_ref_point 的真实能力范围。"""
+        self.assertFalse(fetch.ref_point_covered(
+            datetime(2026, 11, 20, 23, 0), self.FIRST, self.LAST))
+
+    def test_reference_newer_than_range_is_not_covered(self):
+        self.assertFalse(fetch.ref_point_covered(
+            datetime(2026, 12, 10, 23, 0), self.FIRST, self.LAST))
+
+    def test_unparsable_reference_passes(self):
+        """参考点无法解析时无从校验 → 放行（宁漏检不误伤）。"""
+        self.assertTrue(fetch.ref_point_covered(None, self.FIRST, self.LAST))
+
+
+class SelfCheckCoverageIntegrationTests(unittest.TestCase):
+    """v1.28：护栏与锚定法在完整主流程中的行为。
+
+    参考点覆盖校验本身由 RefPointCoveredTests 纯函数覆盖；此处只保留
+    需要完整链路的护栏与真实换月用例。
+    """
+
+    def _run(self, name, sym, prev_contract, new_contract,
+             prev_settle, last, month_range, ref_dt, bar_price=95.0):
+        fixed_now = datetime(2026, 12, 4, 21, 17)
+        # 主连分时：覆盖 ref_dt，确保起始价能取到 bar_price（超出月K区间）
+        bars = [(ref_dt - timedelta(minutes=m), bar_price)
+                for m in range(0, 240, 5)]
+        previous = {
+            'contracts': {sym: prev_contract},
+            'rows': [{'name': name, 'close': bar_price, 'last': last,
+                      'ref': f'{ref_dt:%m-%d %H:%M}',
+                      'ref_actual': f'{ref_dt:%m-%d %H:%M}', 'gap_min': 0}],
+        }
+        # 主连有数据、月份合约为空 → 自检穿越必然失败 → 走退化昨结路径
+        def minline(symbol):
+            return bars if symbol == sym else []
+
+        with tempfile.TemporaryDirectory() as td:
+            fake_file = str(Path(td) / 'fetch.py')
+            (Path(td) / 'data.json').write_text(
+                json.dumps(previous, ensure_ascii=False), encoding='utf-8')
+            with patch('fetch.__file__', fake_file), \
+                    patch('fetch.VARIETIES', [(name, 'M23', None, 'hf_' + sym)]), \
+                    patch('fetch.now_cn', return_value=fixed_now), \
+                    patch('fetch.get_night_calendar',
+                          return_value=({'2026-12-04'}, {'2026-12-03'})), \
+                    patch('fetch.night_ref_point', return_value=(ref_dt, 'night')), \
+                    patch('fetch.sina_snapshot', return_value={'hf_' + sym: quote(
+                        last, prev_settle=prev_settle, volume=1234,
+                        time='21:17:00', date='2026-12-04')}), \
+                    patch('fetch.sina_active_contracts', return_value={sym: {
+                        'contract': new_contract, 'prev_settle': prev_settle,
+                        'date': '2026-12-04'}}), \
+                    patch('fetch.em_snapshot', return_value={}), \
+                    patch('fetch.sina_minline_today', side_effect=minline), \
+                    patch('fetch.month_kline_range', return_value=month_range), \
+                    patch('fetch.time.sleep'):
+                fetch.main()
+            return json.loads((Path(td) / 'data.json').read_text(encoding='utf-8'))
+
+    def test_anchor_rollover_still_fires(self):
+        """锚定法判出的【真实换月】必须照常修正（铁矿 FEF2611→FEF2612）。"""
+        data = self._run(
+            '新加坡铁矿石', 'FEF', 'FEF2611', 'FEF2612',
+            prev_settle=91.10, last=90.20,
+            month_range=(88.0, 92.0,
+                         datetime(2026, 12, 3).date(), datetime(2026, 12, 4).date()),
+            ref_dt=datetime(2026, 12, 4, 23, 0))
+        row = data['rows'][0]
+        self.assertEqual(row['roll'], 'fix', '锚定法真实换月必须照常修正')
+        self.assertEqual(row['note'], '换月')
+        self.assertEqual(row['ref_contract'], 'FEF2612')
+
+    def test_polluted_prev_settle_is_rejected_on_degraded_path(self):
+        """退化昨结路径：昨结偏离最新价 >25% 且无法还原 → 不得写入。"""
+        data = self._run(
+            '新加坡铁矿石', 'FEF', 'FEF2611', 'FEF2612',
+            prev_settle=5000.0, last=90.20,
+            month_range=(88.0, 92.0,
+                         datetime(2026, 12, 3).date(), datetime(2026, 12, 4).date()),
+            ref_dt=datetime(2026, 12, 4, 23, 0))
+        row = data['rows'][0]
+        self.assertNotEqual(row['close'], 5000.0, '污染昨结绝不能写进起始价')
+        self.assertLess(abs(row['close'] - row['last']) / row['last'], 0.25,
+                        '写入值与最新价必须在同一量级（护栏生效）')
+        self.assertNotIn('roll', row, '护栏拒绝后不得打换月标')
 
 
 if __name__ == '__main__':
