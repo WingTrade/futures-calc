@@ -344,6 +344,36 @@ ROLLOVER_NO_CONTRACT = {
 ZOMBIE_ANCHOR_DAYS = 7
 
 
+def is_same_price(a, b):
+    """v1.30（D-06）：两个价格是否实质相同（含浮点误差）。
+
+    v1.25 的「同值不误标」修复原本【只】在 v1.17 自检路径里；v1.16 穿越与
+    遗留通道都缺这道守卫 —— 数值没变却写 roll='fix' / note='换月'，正是
+    2026-11-26 铁矿 89.42 误标的同一机制（当时 close 与重新取到的价相同，
+    日K 只是覆盖不全，却被打上换月标）。
+    """
+    if a is None or b is None:
+        return False
+    return math.isclose(a, b, rel_tol=1e-12, abs_tol=1e-9)
+
+
+# v1.30（D-07）：穿越价距原参考时点的最大允许间隔（小时）。
+#   原实现用 allow_stale=True 完全绕过 gap 检查，且未应用遗留通道的
+#   max_age_min / min_span 闸门 —— 新合约分时表只有一根几天前的 bar 也能产出
+#   "穿越"价，ref 保持标称时点而 ref_actual/gap_min 暴露真实偏移（可达上千分钟）。
+#   穿越的价值是"口径无缝连续"，前提是那个时点附近【真有成交】。
+#   取 26 小时与 ref_price_from_bars 的 max_gap_hours 对齐：正常穿越的取价笔
+#   就在参考点附近（分钟级），超过 26 小时说明拿的是无关时点的价。
+CROSS_MAX_GAP_HOURS = 26
+
+
+def cross_gap_too_far(ref_dt, hit_dt):
+    """v1.30（D-07）：穿越取价笔是否离原参考时点太远（太远则不算"穿越"）。"""
+    if ref_dt is None or hit_dt is None:
+        return False
+    return abs((ref_dt - hit_dt).total_seconds()) / 3600.0 > CROSS_MAX_GAP_HOURS
+
+
 def _ref_slot(ref):
     """v1.29: 从 ref 文本提取档位（HH:MM）；无法解析返回 None。
 
@@ -1560,7 +1590,11 @@ def main():
         _nn2 = NAME_ALIAS_MAP.get(_r.get('name'))
         if _nn2:
             prev_by_name.setdefault(_nn2, _r)
-        if '换月' in (_r.get('note') or ''):
+        if '换月' in (_r.get('note') or '') and _r.get('roll') == 'fix':
+            # v1.30（D-08）：只登记【真正修正过】的行（roll='fix'）。
+            #   v1.30 新增的 roll='suspect' 行 note='换月未修正' 也含「换月」子串，
+            #   若按原条件登记，它会被当成换月修正行继承到下一轮 —— 而它恰恰是
+            #   「确认换月但未能修正」的行，继承它等于把失真口径固化。
             # v1.27: 无月份合约品种（现货）的「换月」必为误报产物，不登记进
             #   prev_special —— 否则本轮取不到价时会把这行误报的昨结口径
             #   （如伦敦银现货 45.90）继承到【另一个档位/参考时点】，
@@ -2009,6 +2043,17 @@ def main():
                 print(f'换月穿越护栏: {row["name"]} 穿越价偏离最新价 '
                       f'{row["last"]} 超 25%，疑口径污染，退昨结')
                 new_close = None
+        # v1.30（D-07）：取价笔必须真落在原参考时点附近，否则不算"穿越"。
+        if new_close is not None and cross_gap_too_far(ref_dt, new_hit):
+            print(f'换月穿越放弃(取价笔偏离原时点): {row["name"]} 新合约 {new_c} '
+                  f'最近一笔 {new_hit:%m-%d %H:%M} 距参考点 {ref_dt:%m-%d %H:%M} '
+                  f'超 {CROSS_MAX_GAP_HOURS}h —— 退昨结')
+            new_close = None
+        # v1.30（D-06）：同值不改标 —— 数值没变却打换月标，是铁矿 89.42 误标的机制。
+        if new_close is not None and is_same_price(new_close, row.get('close')):
+            print(f'换月穿越不改标: {row["name"]} 新合约 {new_c} 在原时点的价 '
+                  f'{new_close} 与当前起始价相同 —— 已是新合约口径，无需修正')
+            continue
         if new_close is not None:
             # ① 穿越成功：参考价 = 新合约在原时点的真实价，ref 文本保持原时点
             row['close'] = new_close
@@ -2022,7 +2067,15 @@ def main():
             ps = (contracts_now.get(sym) or {}).get('prev_settle') \
                 or (sina_map.get(code) or {}).get('prev_settle')
             if not ps or ps <= 0:
-                print(f'换月修正跳过(无昨结): {row["name"]}')
+                # v1.30（D-08）：确认换月但既穿越失败又无昨结 —— 原本静默 continue，
+                #   行保留未修正的起始价且【无任何标记】：v1.17 因 sym in rollover_syms
+                #   拒绝处理、遗留通道因 sym in contracts_now 拒绝处理，而 v1.18 仍写
+                #   ref_contract → 前端可能亮「切月中」，后台却是一条干净未修正无标记的行。
+                #   改为留痕 roll='suspect'，供数据层审计与前端提示。
+                row['roll'] = 'suspect'
+                row['note'] = '换月未修正'
+                print(f'换月修正放弃(无昨结): {row["name"]} —— 起始价口径可能失真，'
+                      f'已标记 roll=suspect')
                 continue
             # v1.28: 退化分支此前【完全没有护栏】—— 同样的口径污染只要落在昨结上
             #   就会直接写进起始价并被续存逐轮复制。此处补齐。
@@ -2171,9 +2224,14 @@ def main():
             new_close17, _ok17b = guard_close_caliber(new_close17, row.get('last'))
             if not _ok17b:
                 new_close17 = None
+        # v1.30（D-07）：取价笔必须真落在原参考时点附近，否则不算"穿越"。
+        if new_close17 is not None and cross_gap_too_far(ref_dt17, new_hit17):
+            print(f'换月自检穿越放弃(取价笔偏离原时点): {row["name"]} '
+                  f'最近一笔 {new_hit17:%m-%d %H:%M} 距参考点 {ref_dt17:%m-%d %H:%M} '
+                  f'超 {CROSS_MAX_GAP_HOURS}h —— 退昨结')
+            new_close17 = None
         old_close17 = row['close']
-        if new_close17 is not None and math.isclose(
-                old_close17, new_close17, rel_tol=1e-12, abs_tol=1e-9):
+        if new_close17 is not None and is_same_price(old_close17, new_close17):
             # 日K只是覆盖不全，重新取到的同合约原价已经反驳“口径失真”。
             # 数值没变却写 roll='fix'，正是 2026-11-26 铁矿 89.42 误报的来源。
             print(f"换月自检不改标: {row['name']} 重新取价仍为 {new_close17}，"
@@ -2288,6 +2346,11 @@ def main():
             print(f'换月修正放弃(昨结口径污染): {row["name"]} 昨结偏离最新价 '
                   f'{row["last"]} 超 25% —— 保留原值，不做修正')
             continue           # 宁可显示原值，不可显示错值
+        # v1.30（D-06）：同值不改标 —— 昨结与当前起始价相同说明无需修正，
+        #   数值没变却打换月标 + 改 ref，是铁矿 89.42 误标的同一机制。
+        if is_same_price(ps, row.get('close')):
+            print(f'换月修正不改标: {row["name"]} 昨结 {ps} 与当前起始价相同 —— 无需修正')
+            continue
         close = row['close']
         row['close'] = ps
         row['ref'] = '昨结'   # v1.20: 主文字=基准真身（昨结），「换月」降为前端小标（index v2.24 配套；
@@ -2370,7 +2433,7 @@ def main():
         'ref_desc': ref_desc,
         # v2.16.1: 前端版本号 —— 页面拿它和自己内置的 UI_VER 比对，
         # 不一致就自动重载（解决"页面常驻打开时旧 JS 永远不更新"的问题）
-        'ui': '2.28',
+        'ui': '2.30',
         'em_ok': em_ok,
         'sina_ok': sina_ok,
         'kline_fail': kline_fail,

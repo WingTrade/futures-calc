@@ -234,7 +234,10 @@ var TX_MS = 15000;        /* 最新价刷新间隔（毫秒） */
 var JSON_MS = 60000;      /* data.json 检查间隔（毫秒） */
 var FETCH_TIMEOUT_MS = 12000; /* 活跃 fetch 轮询的应用层超时，防止忙碌锁永久卡死 */
 var DATA_CACHE_STALE_MS = 7200000; /* 本地起始价只作 2 小时内的秒开缓存；权威值仍由 data.json 决定 */
-var UI_VER = '2.28';      /* v2.28（2026-11-27）：轮询超时自愈、旧起始价缓存拦截；云端修铁矿同值误标 ——
+var UI_VER = '2.30';      /* v2.30（2026-12-04）：新增「换月未修正」小标 —— 云端 roll='suspect'
+                             （已确认换月但既穿越失败又无昨结可退，起始价仍是旧口径）；
+                             原本这类行静默无标记，用户会当成可信数据。
+                             ---------- v2.28（2026-11-27）：轮询超时自愈、旧起始价缓存拦截；云端修铁矿同值误标 ——
                              fetch 永不返回会让 jsonBusy/txBusy 等永久为 true，后续轮询全部跳过；
                              统一在响应正文读取完成前保持 AbortController 超时，finally 必释放忙碌锁。
                              loadCache 同时校验 data.generated_at，旧起始价不与新实时价拼接。
@@ -650,6 +653,18 @@ function baseQuoteOf(r){
       _tip24 += '：起始价 = 原时点 ' + (r.roll_src || _ref24) + ' 的新合约价 —— 口径无缝，涨跌幅可信';
     }
     return { close: r.close, ref: _ref24, mark: '换月', markTip: _tip24, refTip: '' };
+  }
+  /* v2.30（D-08）：换月已确认但【未能修正】的行（云端 roll='suspect'）——
+     既取不到新合约在原时点的价、也无昨结算可退，起始价仍是旧合约口径，可能失真。
+     原本云端静默跳过：行既不修正也不标记，而 v1.18 仍写 ref_contract，
+     前端可能亮「切月中」、后台却是一条干净未修正无标记的行。
+     与 roll='fix' 一样永远用云端值（补档取主连口径，覆盖回去会二次失真），
+     但必须亮出警示：数值未修正，不可与同表其它行直接比较。 */
+  if(r.roll === 'suspect'){
+    return { close: r.close, ref: r.ref_actual || r.ref, mark: '换月未修正',
+             markTip: '已确认主力换月，但既取不到新合约在原时点的价、也无昨结算可退 —— ' +
+                      '起始价仍是旧合约口径，可能失真，不可与同表其它行直接比较',
+             refTip: '' };
   }
   if(refLiveActive()){
     var v = refLive.rows[r.name];

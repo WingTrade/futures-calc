@@ -1115,5 +1115,114 @@ class LegacyChannelDedupTests(unittest.TestCase):
         self.assertLessEqual(len(rows), 2, '不得因去重顺序问题多出重复行')
 
 
+class SamePriceTests(unittest.TestCase):
+    """v1.30（D-06）：同值不误标 —— v1.25 的修复原本只在 v1.17 自检路径里。"""
+
+    def test_identical_prices(self):
+        self.assertTrue(fetch.is_same_price(89.42, 89.42))
+
+    def test_float_noise_is_still_same(self):
+        self.assertTrue(fetch.is_same_price(89.42, 89.4200000001))
+
+    def test_different_prices(self):
+        self.assertFalse(fetch.is_same_price(89.42, 89.10))
+
+    def test_none_is_never_same(self):
+        """None 无法判定"相同" —— 必须返回 False，否则会误跳过修正。"""
+        self.assertFalse(fetch.is_same_price(None, 89.42))
+        self.assertFalse(fetch.is_same_price(89.42, None))
+        self.assertFalse(fetch.is_same_price(None, None))
+
+
+class CrossGapTests(unittest.TestCase):
+    """v1.30（D-07）：穿越取价笔必须真落在原参考时点附近。
+
+    原实现 allow_stale=True 完全绕过 gap 检查 —— 新合约分时表只有一根几天前的
+    bar 也能产出"穿越"价，ref 保持标称时点而 ref_actual/gap_min 暴露真实偏移。
+    """
+
+    def test_nearby_hit_is_accepted(self):
+        ref = datetime(2026, 12, 4, 23, 0)
+        self.assertFalse(fetch.cross_gap_too_far(ref, datetime(2026, 12, 4, 22, 58)))
+
+    def test_far_hit_is_rejected(self):
+        ref = datetime(2026, 12, 4, 23, 0)
+        self.assertTrue(fetch.cross_gap_too_far(ref, datetime(2026, 12, 1, 23, 0)))
+
+    def test_boundary_is_accepted(self):
+        ref = datetime(2026, 12, 4, 23, 0)
+        hit = ref - timedelta(hours=fetch.CROSS_MAX_GAP_HOURS)
+        self.assertFalse(fetch.cross_gap_too_far(ref, hit))
+
+    def test_missing_timestamps_cannot_be_judged(self):
+        """无法判定时放行（与既有"宁漏检不误伤"取向一致）。"""
+        self.assertFalse(fetch.cross_gap_too_far(None, datetime(2026, 12, 4, 23, 0)))
+        self.assertFalse(fetch.cross_gap_too_far(datetime(2026, 12, 4, 23, 0), None))
+
+
+class SuspectRolloverTests(unittest.TestCase):
+    """v1.30（D-08）：确认换月但无昨结可退时，不得静默丢弃。"""
+
+    def test_no_prev_settle_marks_suspect_instead_of_silent_skip(self):
+        fixed_now = datetime(2026, 12, 4, 21, 17)
+        previous = {'contracts': {'CAD': 'CAD2611'}, 'rows': [],
+                    'contracts_seen': {'CAD': '2026-12-04 20:00'}}
+        with tempfile.TemporaryDirectory() as td:
+            fake_file = str(Path(td) / 'fetch.py')
+            (Path(td) / 'data.json').write_text(
+                json.dumps(previous, ensure_ascii=False), encoding='utf-8')
+            with patch('fetch.__file__', fake_file), \
+                    patch('fetch.VARIETIES', [('伦铜', 'M01', None, 'hf_CAD')]), \
+                    patch('fetch.now_cn', return_value=fixed_now), \
+                    patch('fetch.get_night_calendar',
+                          return_value=({'2026-12-04'}, {'2026-12-03'})), \
+                    patch('fetch.sina_snapshot', return_value={'hf_CAD': quote(
+                        12158.85, prev_settle=None, volume=1234,
+                        time='21:17:00', date='2026-12-04')}), \
+                    patch('fetch.sina_active_contracts', return_value={'CAD': {
+                        'contract': 'CAD2701', 'prev_settle': None,
+                        'date': '2026-12-04'}}), \
+                    patch('fetch.em_snapshot', return_value={}), \
+                    patch('fetch.sina_minline_today', return_value=[]), \
+                    patch('fetch.time.sleep'):
+                fetch.main()
+            row = json.loads((Path(td) / 'data.json').read_text(
+                encoding='utf-8'))['rows'][0]
+        self.assertEqual(row.get('roll'), 'suspect',
+                         '无昨结时必须留痕，不得静默跳过')
+        self.assertEqual(row.get('note'), '换月未修正')
+
+    def test_suspect_row_is_not_registered_as_fix_for_inheritance(self):
+        """suspect 行 note 含「换月」子串，但绝不能被当成修正行继承。"""
+        suspect = {'name': '伦铜', 'close': 12220.47, 'last': 12158.85,
+                   'ref': '12-04 01:00', 'note': '换月未修正', 'roll': 'suspect'}
+        fixed = {'name': '伦铜', 'close': 12100.00, 'last': 12158.85,
+                 'ref': '12-04 01:00', 'note': '换月', 'roll': 'fix'}
+        previous = {'contracts': {}, 'rows': [suspect, fixed],
+                    'contracts_seen': {}}
+        with tempfile.TemporaryDirectory() as td:
+            fake_file = str(Path(td) / 'fetch.py')
+            (Path(td) / 'data.json').write_text(
+                json.dumps(previous, ensure_ascii=False), encoding='utf-8')
+            with patch('fetch.__file__', fake_file), \
+                    patch('fetch.VARIETIES', [('伦铜', 'M01', None, 'hf_CAD')]), \
+                    patch('fetch.now_cn', return_value=datetime(2026, 12, 4, 21, 17)), \
+                    patch('fetch.get_night_calendar',
+                          return_value=({'2026-12-04'}, {'2026-12-03'})), \
+                    patch('fetch.sina_snapshot', return_value={'hf_CAD': quote(
+                        12158.85, prev_settle=12220.47, volume=1234,
+                        time='21:17:00', date='2026-12-04')}), \
+                    patch('fetch.sina_active_contracts', return_value={}), \
+                    patch('fetch.em_snapshot', return_value={}), \
+                    patch('fetch.sina_minline_today', return_value=[]), \
+                    patch('fetch.time.sleep'):
+                fetch.main()
+            row = json.loads((Path(td) / 'data.json').read_text(
+                encoding='utf-8'))['rows'][0]
+        self.assertNotEqual(row.get('close'), 12220.47,
+                            'suspect 行的失真起始价不得被继承')
+        self.assertNotEqual(row.get('roll'), 'suspect')
+
+
 if __name__ == '__main__':
     unittest.main()
