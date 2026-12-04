@@ -314,6 +314,39 @@ ROLLOVER_EXCLUDE = {
     '伦敦银现货': True,
 }
 
+# v1.27（2026-12-04）：【无月份合约】的品种 —— 现货/指数CFD 等。
+#   它们没有"新合约"可换，任何换月判定对它们恒为误报，且误报会把起始价改成
+#   「昨结算」，使涨跌幅口径与同表其它行不可比。
+#
+#   事故实录（2026-12-04 13:30 轮，m1130 档）：
+#     · 伦敦银现货 hf_XAG 是【现货白银】，新浪对 hf_XAG2612 / 2701 / 2702 / 2703
+#       全部返回空串 → sina_active_contracts 永远锚不出主力 → 不进 contracts_now；
+#     · 因此 v1.16 锚定法 / v1.17 续存自检都碰不到它，但【遗留通道1】不受
+#       ROLLOVER_EXCLUDE 约束（该表只接在通道2 上，rollover_suspect 根本没有
+#       exclude 形参）；
+#     · 当日银价单边跌 5.5%，新浪分时表比快照滞后 5~29 分钟 → 快照最新价跌穿
+#       分时表区间 → 通道1 误判换月（max_age_min=30 这道闸门只差 0.3 分钟没拦住）；
+#     · 后果：起始价从 11:30 的真实成交价 44.621 被改成昨结 45.90，
+#       涨跌幅从 -2.49% 变成 -4.66%（夸大 1.9 倍），且与同表其它行（比 11:30）
+#       口径不同 —— 这是会直接导致误判的错误统计结果。
+#
+#   与 ROLLOVER_EXCLUDE 的区别：
+#     · ROLLOVER_EXCLUDE = 起始价来源特殊（不是当段分时表），只该排除"拿分时表
+#       区间当判据"的通道，但仍需保留锚定法等真实换月信号（如铁矿 FEF2611→2612）；
+#     · ROLLOVER_NO_CONTRACT = 根本没有月份合约，【所有】换月通道都不适用。
+ROLLOVER_NO_CONTRACT = {
+    '伦敦银现货': True,
+}
+
+
+def is_no_contract(name):
+    """v1.27: 该品种是否没有月份合约（现货等）。
+
+    若是：任何换月判定/修正/继承对它都不适用 —— 没有"新合约"可换，
+    把它按换月处理只会把起始价改成昨结算，制造错误统计结果。
+    """
+    return bool(ROLLOVER_NO_CONTRACT.get(name))
+
 VARIETIES = [
     ('WTI原油(23:00)',    'M23',   '102.CL00Y',  'hf_CL'),
     ('WTI原油(02:30)',    'M0230', '102.CL00Y',  'hf_CL'),
@@ -1396,7 +1429,12 @@ def main():
         if _nn2:
             prev_by_name.setdefault(_nn2, _r)
         if '换月' in (_r.get('note') or ''):
-            prev_special.setdefault(_r.get('name'), _r)
+            # v1.27: 无月份合约品种（现货）的「换月」必为误报产物，不登记进
+            #   prev_special —— 否则本轮取不到价时会把这行误报的昨结口径
+            #   （如伦敦银现货 45.90）继承到【另一个档位/参考时点】，
+            #   造成跨档位的错误统计结果传播。
+            if not is_no_contract(_r.get('name')):
+                prev_special.setdefault(_r.get('name'), _r)
 
     # v1.16: 换月集合 = {sym: (旧合约, 新合约)}，本轮锚 vs 上一轮锚。
     # 锚定判不出的品种不进集合（走旧价格区间通道兜底）；首轮回无锚可比对，自然为空。
@@ -1700,7 +1738,10 @@ def main():
                 row['ref'] = p.get('ref')   # 美股行整体沿用（含参考日期标签）
         # v1.9.1: 换月修正行的过渡期兜底 —— 本轮取不到价且 ref 匹配失败时，
         # 沿用其修正值（连 ref 一并沿用，保持「昨结 换月」口径标注），不再跌回"缺"
-        if p is None and row['name'] in prev_special:
+        # v1.27: 无月份合约品种（现货）的「换月修正行」必为误报产物，不走这条兜底
+        #   —— 否则会把误报的昨结口径继承到另一个档位/参考时点（prev_special 构建处
+        #   已排除，此处是第二道防线，防止日后改动把防线拆掉）。
+        if p is None and not is_no_contract(row['name']) and row['name'] in prev_special:
             p = prev_special[row['name']]
             if p is not None:
                 row['ref'] = p.get('ref')
@@ -2024,6 +2065,12 @@ def main():
     for row in rows:
         code = row.get('code')
         if not code or row.get('close') is None:
+            continue
+        # v1.27: 无月份合约品种（现货）不参与任何换月判定。
+        #   通道1 rollover_suspect 没有 exclude 形参，ROLLOVER_EXCLUDE 拦不住它；
+        #   2026-12-04 伦敦银现货就是在这里被误判（分时表滞后 5~29 分钟 + 单边下跌），
+        #   起始价被改成昨结，涨跌幅夸大 1.9 倍。详见 ROLLOVER_NO_CONTRACT 注释。
+        if is_no_contract(row['name']):
             continue
         sym = code[3:] if code.startswith('hf_') else code
         # v1.16: 锚定法已覆盖的品种（判得出当前主力合约）不再走旧价格区间检测 ——

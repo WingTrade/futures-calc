@@ -644,5 +644,135 @@ class FrontendPollingTests(unittest.TestCase):
         self.assertIn('8 个场景通过', result.stdout)
 
 
+class NoContractTableTests(unittest.TestCase):
+    """v1.27：无月份合约品种（现货）的守卫表本身。"""
+
+    def test_spot_silver_is_registered_as_no_contract(self):
+        self.assertTrue(fetch.ROLLOVER_NO_CONTRACT.get('伦敦银现货'))
+        self.assertTrue(fetch.is_no_contract('伦敦银现货'))
+
+    def test_dated_futures_are_not_no_contract(self):
+        for name in ('美白银', '美黄金', 'WTI原油', '日橡胶', '新加坡铁矿石', '富时A50'):
+            with self.subTest(name=name):
+                self.assertFalse(fetch.is_no_contract(name))
+
+    def test_unknown_name_is_not_no_contract(self):
+        self.assertFalse(fetch.is_no_contract('不存在的品种'))
+        self.assertFalse(fetch.is_no_contract(None))
+
+
+class SpotSilverLegacyChannelTests(unittest.TestCase):
+    """v1.27：完整重放 2026-12-04 13:30 伦敦银现货假换月事故。
+
+    事故条件（全部实测）：新浪分时表比快照滞后 5~29 分钟 + 银价单边下跌
+    → 快照最新价跌穿分时表区间 → 遗留通道1 rollover_suspect 误判换月
+    → 起始价从 11:30 的 44.621 被改成昨结 45.90，涨跌幅 -1.93% → -4.66%。
+    """
+
+    FIXED_NOW = datetime(2026, 12, 4, 13, 30)
+    TRUE_1130 = 44.621          # 11:30 真实成交价（分时表实测 + 12:52 轮双重确认）
+    STALE_TAIL = 44.106         # 13:05 那根（表尾，滞后 25 分钟）
+    LAST = 43.76                # 13:30 快照最新价
+    PREV_SETTLE = 45.90         # 新浪 f[7] 昨结算
+
+    def stale_bars(self):
+        """表尾停在 13:05（滞后 25 分钟，仍在 max_age_min=30 内），lo/hi 覆盖不到 last。"""
+        d = self.FIXED_NOW.date()
+        return [
+            (datetime(d.year, d.month, d.day, 7, 0), 45.903),
+            (datetime(d.year, d.month, d.day, 11, 29), 44.591),
+            (datetime(d.year, d.month, d.day, 11, 30), self.TRUE_1130),
+            (datetime(d.year, d.month, d.day, 11, 31), 44.675),
+            (datetime(d.year, d.month, d.day, 13, 5), self.STALE_TAIL),
+        ]
+
+    def test_channel1_would_misjudge_this_scenario(self):
+        """先证明判据本身在事故条件下确实会误判 —— 否则守卫测的是不存在的东西。"""
+        suspect, why = fetch.rollover_suspect(
+            self.stale_bars(), self.LAST, self.FIXED_NOW)
+        self.assertTrue(suspect, '事故条件应当能触发通道1（证明 bug 场景可复现）')
+        self.assertIn('之外', why)
+
+    def run_main(self):
+        previous = {'contracts': {}, 'rows': []}
+        with tempfile.TemporaryDirectory() as td:
+            fake_file = str(Path(td) / 'fetch.py')
+            (Path(td) / 'data.json').write_text(
+                json.dumps(previous, ensure_ascii=False), encoding='utf-8')
+            with patch('fetch.__file__', fake_file), \
+                    patch('fetch.VARIETIES', [('伦敦银现货', 'M0230', None, 'hf_XAG')]), \
+                    patch('fetch.now_cn', return_value=self.FIXED_NOW), \
+                    patch('fetch.get_night_calendar',
+                          return_value=({'2026-12-04'}, {'2026-12-03'})), \
+                    patch('fetch.sina_snapshot', return_value={'hf_XAG': quote(
+                        self.LAST, prev_settle=self.PREV_SETTLE, volume=0,
+                        time='13:30:00', date='2026-12-04')}), \
+                    patch('fetch.sina_active_contracts', return_value={}), \
+                    patch('fetch.em_snapshot', return_value={}), \
+                    patch('fetch.sina_minline_today', return_value=self.stale_bars()), \
+                    patch('fetch.time.sleep'):
+                fetch.main()
+            return json.loads((Path(td) / 'data.json').read_text(encoding='utf-8'))
+
+    def test_spot_silver_keeps_true_1130_reference(self):
+        """守卫生效：起始价保持 11:30 真实价，不被改成昨结。"""
+        row = self.run_main()['rows'][0]
+        self.assertAlmostEqual(row['close'], self.TRUE_1130, places=3)
+        self.assertNotAlmostEqual(row['close'], self.PREV_SETTLE, places=2,
+                                  msg='起始价绝不能被改成昨结')
+
+    def test_spot_silver_is_never_marked_as_rollover(self):
+        """守卫生效：不贴「换月」标、不写任何换月身份字段。"""
+        row = self.run_main()['rows'][0]
+        self.assertEqual(row['note'], '')
+        self.assertEqual(row['ref'], '12-04 11:30')
+        for key in ('roll', 'roll_src', 'roll_gap'):
+            with self.subTest(key=key):
+                self.assertNotIn(key, row)
+
+    def test_spot_silver_pct_is_not_inflated(self):
+        """涨跌幅必须是「11:30 → 现价」，不能是「昨结 → 现价」。"""
+        row = self.run_main()['rows'][0]
+        expected = (self.LAST - self.TRUE_1130) / self.TRUE_1130 * 100
+        self.assertAlmostEqual(row['pct'], expected, places=4)
+        self.assertGreater(row['pct'], -3.0,
+                           '真实跌幅约 -1.93%；误报时会算成 -4.66%')
+
+
+class SpotSilverInheritanceTests(unittest.TestCase):
+    """v1.27：现货的误报「换月修正行」不得被继承到后续轮次/档位。"""
+
+    def test_dirty_rollover_row_is_not_registered_in_prev_special(self):
+        """上一版若含现货误报行，prev_special 不得登记它（切断跨档位传播）。"""
+        dirty = {'name': '伦敦银现货', 'close': 45.9, 'last': 43.76,
+                 'ref': '昨结', 'note': '换月', 'roll': 'fix'}
+        previous = {'contracts': {}, 'rows': [dirty]}
+        with tempfile.TemporaryDirectory() as td:
+            fake_file = str(Path(td) / 'fetch.py')
+            (Path(td) / 'data.json').write_text(
+                json.dumps(previous, ensure_ascii=False), encoding='utf-8')
+            # 本轮取不到价（分时表空）→ 触发 v1.9.1 过渡继承路径
+            with patch('fetch.__file__', fake_file), \
+                    patch('fetch.VARIETIES', [('伦敦银现货', 'M0230', None, 'hf_XAG')]), \
+                    patch('fetch.now_cn', return_value=datetime(2026, 12, 4, 15, 0)), \
+                    patch('fetch.get_night_calendar',
+                          return_value=({'2026-12-04'}, {'2026-12-03'})), \
+                    patch('fetch.sina_snapshot', return_value={'hf_XAG': quote(
+                        43.90, prev_settle=45.90, volume=0,
+                        time='15:00:00', date='2026-12-04')}), \
+                    patch('fetch.sina_active_contracts', return_value={}), \
+                    patch('fetch.em_snapshot', return_value={}), \
+                    patch('fetch.sina_minline_today', return_value=[]), \
+                    patch('fetch.sina_5day_minline', return_value=[]), \
+                    patch('fetch.time.sleep'):
+                fetch.main()
+            row = json.loads((Path(td) / 'data.json').read_text(
+                encoding='utf-8'))['rows'][0]
+        # 不得把 11:30 档的昨结 45.9 继承成 15:00 档的起始价
+        self.assertNotEqual(row.get('close'), 45.9)
+        self.assertNotIn('roll', row)
+        self.assertNotIn('note', row.get('note') and '换月' or 'x')
+
+
 if __name__ == '__main__':
     unittest.main()
