@@ -165,6 +165,23 @@
 </div>
 
 <script>
+/* v2.32（2026-12-04）：清掉地址栏的 ?v= —— 它只是版本自检重载时用来绕过浏览器
+   缓存的临时参数（见下方 v2.16.1 段），用 location.href 导航后会留在地址栏，
+   让用户误以为网址变了（实测用户反馈："网址怎么变成带 ?v=2.28 后缀的了"）。
+   history.replaceState 不产生导航：页面状态 / 缓存 / 滚动位置都不受影响，
+   HTML 也已经是绕过缓存后的新版。
+   只删 v= 这一个参数，其余查询参数与 hash 原样保留。
+   放在 script 最开头执行，让地址栏尽快变干净。 */
+(function(){
+  try {
+    if (location.search && /[?&]v=/.test(location.search)) {
+      var p = new URLSearchParams(location.search);
+      p.delete('v');
+      var q = p.toString();
+      history.replaceState(null, '', location.pathname + (q ? '?' + q : '') + location.hash);
+    }
+  } catch (e) { /* 老浏览器 / 沙箱禁用 history API 时静默跳过，不影响功能 */ }
+})();
 /* =====================================================================
    外盘涨跌统计 · 前端 v2.11（2026-10-16 · 海鸥工作区）
    v2.11：① 剔掉所有延时行情源 —— 腾讯 fuHO（延时 10-15 分钟）与 TradingView
@@ -234,7 +251,9 @@ var TX_MS = 15000;        /* 最新价刷新间隔（毫秒） */
 var JSON_MS = 60000;      /* data.json 检查间隔（毫秒） */
 var FETCH_TIMEOUT_MS = 12000; /* 活跃 fetch 轮询的应用层超时，防止忙碌锁永久卡死 */
 var DATA_CACHE_STALE_MS = 7200000; /* 本地起始价只作 2 小时内的秒开缓存；权威值仍由 data.json 决定 */
-var UI_VER = '2.31';      /* v2.31（2026-12-04）：切月中不再吞掉换月说明（并入 tooltip）；
+var UI_VER = '2.32';      /* v2.32（2026-12-04）：重载后清掉地址栏的 ?v= 缓存穿透参数 ——
+                             它会让用户误以为网址变了（用户反馈）。
+                             ---------- v2.31（2026-12-04）：切月中不再吞掉换月说明（并入 tooltip）；
                              死代码清理 + 护栏/穿越/参考点边界加固（云端 v1.31）。
                              ---------- v2.30（2026-12-04）：新增「换月未修正」小标 —— 云端 roll='suspect'
                              （已确认换月但既穿越失败又无昨结可退，起始价仍是旧口径）；
