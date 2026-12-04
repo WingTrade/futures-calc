@@ -207,6 +207,8 @@ v1.9 更新（2026-10-16）：
       ② 参考价不在最近 2 根日K的 [min(low), max(high)] 区间内（±0.5% 容差）。
     修正动作：参考价 := 昨结；起始时间列标注「昨结」；note 记「换月」。
     （美铜日K为美分口径，检测时按 SINA_CENT_TO_DOLLAR 统一换算。）
+    【v1.31 注：该符号已删除（v1.24 起即为空 set）；单位口径防护现由
+      guard_close_caliber() 的 ×100 / ÷100 通用还原承担。本行仅作历史记录。】
 
 v1.8 更新（2026-10-16）：
   - 新增「取不到价时的续接」：某品种本轮取不到参考价（close 仍为空）时，
@@ -303,6 +305,10 @@ NAME_ALIAS_MAP = {
 
 # v1.14: 手工换月覆盖表 {品种名: True} —— 自动检测失灵时，把品种名填进来即可强制按换月处理
 #   （基准 := 昨结算，起始时间列标「昨结 换月」）。
+# v1.31（D-10）限制说明：它【只被遗留通道咨询】，因此对【已锚定】的品种无效
+#   （锚定法成功的品种在遗留通道开头就被 `sym in contracts_now` 跳过）。
+#   应急时若需强制处理已锚定品种，得先让锚定失败，或改用 ROLLOVER_NO_CONTRACT
+#   把品种整体摘出换月流程。默认留空。
 ROLLOVER_OVERRIDE = {}
 
 # v1.15: 明确【不参与】"起始价换月检测"的品种 —— 它们的起始价有专门来源，不是当段分时表：
@@ -430,7 +436,7 @@ def ref_point_covered(ref_dt, first_date, last_date):
     return first_date <= ref_dt.date() <= last_date
 
 
-def guard_close_caliber(close, last, tag=''):
+def guard_close_caliber(close, last, tag='', fallback_last=None):
     """v1.28: 写起始价前的【统一】口径护栏 —— v1.23 美铜 -99% 事故的根治。
 
     事故复盘：2026-11-16 美铜穿越取 HG2703 分时返回美分未换算 → 起始价 618.873
@@ -446,15 +452,20 @@ def guard_close_caliber(close, last, tag=''):
     返回 (value, ok)。ok=False 时调用方【必须放弃本次修正、保留原值】——
     宁可显示原值，不可显示错值。
 
-    last 缺失（两个快照源都失败）时无从校验 → 放行，与 v1.16 现行行为一致。
+    v1.31（D-11）：last 缺失（两个快照源都失败）时原本【直接放行】—— 护栏
+      恰好在最需要它的时候失效。改为改用 fallback_last（通常是该合约昨结）
+      校验；两者都缺才真正无从校验、保守放行。
     """
-    if close is None or last is None or last <= 0:
+    if close is None:
         return close, True
-    if abs(close - last) / last <= 0.25:
+    _ref = last if (last is not None and last > 0) else fallback_last
+    if _ref is None or _ref <= 0:
+        return close, True          # 确实无从校验 → 保守放行
+    if abs(close - _ref) / _ref <= 0.25:
         return close, True
-    if abs(close * 100.0 - last) / last <= 0.25:
+    if abs(close * 100.0 - _ref) / _ref <= 0.25:
         return close * 100.0, True
-    if abs(close / 100.0 - last) / last <= 0.25:
+    if abs(close / 100.0 - _ref) / _ref <= 0.25:
         return close / 100.0, True
     return close, False
 
@@ -557,7 +568,10 @@ def secid_of_em_code(code):
             return s
     return None
 
-SINA_CENT_TO_DOLLAR = set()   # v1.24: 清空 —— 美铜改为全链路统一【美分/磅】口径
+# v1.31（D-10）：SINA_CENT_TO_DOLLAR / CENT_UNIT_SYMS 已删除 ——
+#   前者 v1.24 起就是空 set、只在注释里被提及；后者零引用。
+#   单位口径防护现由 guard_close_caliber() 的 ×100 / ÷100 通用还原承担
+#   （v1.28），不需要品种白名单。
 # v1.24（2026-11-16 用户要求）：美铜对外报价统一用【美分/磅】（600 多），
 #   与新浪 K 线页 / 国内行情软件一致。此前全链路换算成美元/磅（6 块多），
 #   与 K 线页长期对不上。
@@ -568,7 +582,6 @@ SINA_CENT_TO_DOLLAR = set()   # v1.24: 清空 —— 美铜改为全链路统一
 #     · 腾讯 qt.gtimg.cn            → 美分/磅（610.87）  ⇒ 前端原值直用
 #     · 东财快照 101.HG00Y / 5分钟K → 美元/磅（6.0135）  ⇒ 入口处 ×100 转美分
 #   内部所有比较、阈值、自检都按美分口径，比例类阈值（25% 等）不受影响。
-CENT_UNIT_SYMS = {'HG'}          # 统一用美分/磅口径的品种（sym 维度）
 EM_CENT_SECIDS = {'101.HG00Y'}   # 东财源为美元/磅、需 ×100 转美分的 secid
 
 def sina_snapshot(codes):
@@ -1010,31 +1023,10 @@ def month_kline_range(symbol, n=2, max_stale_days=5, now=None, min_span=0.002):
     # v1.28 ②：附带日期范围，供调用方校验参考点是否真被这 n 根覆盖
     return _lo, _hi, ks[0][0], ks[-1][0]
 
-def sina_dailyk_highlow_range(symbol, n=2):
-    """v1.9: 取最近 n 根日K的 [min(low), max(high)]，供换月检测的区间校验用。
-    失败返回 None（调用方跳过检测，不影响主流程）。"""
-    u = ('https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20d=/'
-         f'GlobalFuturesService.getGlobalFuturesDailyKLine?symbol={symbol}')
-    try:
-        txt = http_get(u, SINA_HEADERS)
-        m = re.search(r'\((\[.*\])\)', txt, re.S)
-        if not m:
-            return None
-        arr = json.loads(m.group(1))
-    except Exception:
-        return None
-    if not isinstance(arr, list) or len(arr) < n:
-        return None
-    lows, highs = [], []
-    for k in arr[-n:]:
-        try:
-            lows.append(float(k['low']))
-            highs.append(float(k['high']))
-        except (ValueError, KeyError, TypeError):
-            continue
-    if not lows:
-        return None
-    return min(lows), max(highs)
+# v1.31（D-10）：原 sina_dailyk_highlow_range() 已删除 —— 它是 v1.9 的日K区间助手，
+#   v1.14 重写判据后【零调用点】，只剩定义。留下它会让人误以为"日K区间"仍是
+#   换月判据的一部分（v1.9 段注释曾这样描述）。区间校验现由
+#   month_kline_range（v1.17 自检）与两个遗留通道的分时表区间承担。
 
 def _us_bar_closed(dstr, now):
     """v2.18: 该日线是否已收盘 —— 日线日期(美东)的次日北京 05:30 之后（覆盖夏/冬令时收盘差）"""
@@ -2020,6 +2012,16 @@ def main():
                     ref_dt = ref_dt.replace(year=ref_dt.year + 1)
             except ValueError:
                 ref_dt = None
+        # v1.31（D-12）：ref_dt 落在【未来】时拒绝穿越。
+        #   ref_price_from_bars 遇到第一根 dt > now 就 break，best 退化成【表末根】
+        #   = 当前价 → 穿越静默变成"close := 当前价"，给出 pct≈0 的假结果。
+        #   可达路径：ref 从陈旧 data.json 继承、或跨年边界重建年份。
+        #   不能 clamp 到 now（那仍会取表末根），必须直接放弃穿越退昨结。
+        if ref_dt is not None and ref_dt > now:
+            print(f'换月穿越放弃(参考点在未来): {row["name"]} '
+                  f'ref_dt={ref_dt:%m-%d %H:%M} > now={now:%m-%d %H:%M} —— '
+                  f'否则会退化成取表末根（=当前价），给出 pct≈0 的假结果')
+            ref_dt = None
         new_close, new_hit = None, None
         if ref_dt is not None:
             if new_c not in bars_by_contract:
@@ -2038,7 +2040,10 @@ def main():
         # 偏离 > 25% 先试 ×100 / ÷100 还原，都还原不了才放弃穿越退昨结。
         # 美铜事故实录：美分值 618.873 未换算，对美元最新价 6.17 算出 -99%。
         if new_close is not None:
-            new_close, _ok16 = guard_close_caliber(new_close, row.get('last'))
+            new_close, _ok16 = guard_close_caliber(
+                new_close, row.get('last'),
+                fallback_last=(contracts_now.get(sym) or {}).get('prev_settle')
+                              or (sina_map.get(code) or {}).get('prev_settle'))
             if not _ok16:
                 print(f'换月穿越护栏: {row["name"]} 穿越价偏离最新价 '
                       f'{row["last"]} 超 25%，疑口径污染，退昨结')
@@ -2144,7 +2149,9 @@ def main():
         if _keep17:
             # v1.28: 续存值也要过口径护栏 —— 美铜污染值正是被这条路径逐轮复制、
             #   两天不自愈的。此处补齐护栏，污染时【不沿用】、转交下面的自检重新判定。
-            _c17, _ok17 = guard_close_caliber(p17['close'], row.get('last'))
+            _c17, _ok17 = guard_close_caliber(
+                p17['close'], row.get('last'),
+                fallback_last=info.get('prev_settle'))
             if not _ok17:
                 print(f'换月续存放弃(口径污染): {row["name"]} 上一版修正值 '
                       f'{p17["close"]} 偏离最新价 {row["last"]} 超 25% —— 不沿用，转自检')
@@ -2183,6 +2190,12 @@ def main():
                     ref_dt17 = ref_dt17.replace(year=ref_dt17.year + 1)
             except ValueError:
                 ref_dt17 = None
+        # v1.31（D-12）：参考点落在未来时拒绝穿越（同 v1.16）——
+        #   否则 ref_price_from_bars 会退化成取表末根（=当前价），给出 pct≈0 的假结果。
+        if ref_dt17 is not None and ref_dt17 > now:
+            print(f'换月自检穿越放弃(参考点在未来): {row["name"]} '
+                  f'ref_dt={ref_dt17:%m-%d %H:%M} > now={now:%m-%d %H:%M}')
+            ref_dt17 = None
         rng17 = _k17.get(info['contract'])
         if rng17 is None:
             rng17 = month_kline_range(info['contract']) or False
@@ -2200,7 +2213,8 @@ def main():
                   f'[{_first17}, {_last17}] 内 —— 判据不成立，放弃自检')
             continue
         # v1.24: 美铜改美分口径后，新浪日K（本来就是美分）与参考价同口径，无需再换算。
-        # （旧版此处 ÷100 转美元；SINA_CENT_TO_DOLLAR 已清空，这段自然失效。）
+        # （旧版此处 ÷100 转美元；v1.24 起全链路统一美分，该换算已移除 ——
+        #   v1.31 起 SINA_CENT_TO_DOLLAR 符号本身也已删除。）
         _pad17 = (hi17 - lo17) * 0.02
         if lo17 - _pad17 <= row['close'] <= hi17 + _pad17:
             continue               # 区间内：口径正常
@@ -2221,7 +2235,9 @@ def main():
                     new_close17 = None
         # v1.28: 统一口径护栏（与 v1.16 同款，含 ×100 / ÷100 还原能力）
         if new_close17 is not None:
-            new_close17, _ok17b = guard_close_caliber(new_close17, row.get('last'))
+            new_close17, _ok17b = guard_close_caliber(
+                new_close17, row.get('last'),
+                fallback_last=info.get('prev_settle'))
             if not _ok17b:
                 new_close17 = None
         # v1.30（D-07）：取价笔必须真落在原参考时点附近，否则不算"穿越"。
@@ -2280,10 +2296,17 @@ def main():
     # ---------------- v1.9：换月检测（参考价失真自动修正） ----------------
     # 主连换月时，若"参考时点"落在换月前（参考价=老合约价），而行情已切到新合约，
     # 页面涨跌幅会失真（例：2026-10-16 美燃油 老合约 4.834 vs 新合约 4.596，
-    # 显示假跌 -4.9%，实际约 -1.3%）。v1.14 起判据已重写（见 rollover_suspect）：
-    #   ① 参考价与快照"昨结算"（当前合约）偏离 > 2%；
-    #   ② 参考价不在最近 2 根日K的 [min(low), max(high)] 区间内（±0.5% 容差）。
-    # 修正：参考价 := 昨结；ref := '昨结'（页面"起始时间"列显示该标注）；note := '换月'。
+    # 显示假跌 -4.9%，实际约 -1.3%）。
+    #
+    # v1.31（D-10）：本段注释原先描述的是 v1.9 的【已废弃】判据
+    #   （① 参考价与昨结偏离 > 2%；② 参考价不在最近 2 根日K区间内），
+    #   与实际代码不符 —— 留着会让人以为"日K区间"仍是判据的一部分
+    #   （对应的 sina_dailyk_highlow_range 已随之删除）。实际判据是：
+    #   · 通道1 rollover_suspect：最新价落在【当段分时表】[min, max] 区间之外
+    #     （同一段分时表 = 同一合约，最新价必然落在区间内；跑出去 = 两源切合约不同步）
+    #   · 通道2 rollover_suspect_close：起始价跑出当段分时表区间、且偏离昨结
+    #     >= 2.5%（fix）/ 1.5%~2.5%（watch，只记录不动数值）
+    #   修正：参考价 := 昨结；ref := '昨结'；note := '换月'。
     # v2.19: 富时A50 不参与旧通道（它的"参考价"是双窗口口径，不来自当段分时表的连续价，
     # 偏离昨结是常态 —— 例：窗口1 的基准是昨日 15:00/16:35，与昨结 16:35 收盘本就不同）。
     # A50 换月完全依赖锚定法（hf_CHA50CFD 实测能锚到具体月份合约）。
@@ -2323,6 +2346,9 @@ def main():
                 exclude=bool(ROLLOVER_EXCLUDE.get(row['name'])))
             if lv2:
                 level, why = lv2, why2
+                # v1.31（D-10）：roll_gap 前端不读，是【纯排查字段】—— 通道2 判定时
+                #   起始价偏离昨结的百分比。保留它是因为换月误报排查时需要这个数，
+                #   但它不参与任何判定，也不出现在页面上。
                 row['roll_gap'] = round(gap2 * 100, 2)
 
         # 手工覆盖
@@ -2414,11 +2440,15 @@ def main():
         if _ps18 and _ps18 > 0:
             row['ref_prev'] = _ps18
             _ref_prev_n += 1
+            # v1.19 (L1b): 锚合约代码写进行字段。前端「切月中」第二层验证用它经中转拉
+            # 锚合约昨结，与同请求的主连昨结比对，治每日结算翻页的假阳性（前端 v2.23 配套）。
+            # v1.31（D-13）：ref_contract 与 ref_prev【同门槛】。原本无昨结也照写 ——
+            #   L2 去抖回滚后锚可能是旧合约且 prev_settle=None，前端 refreshAnchor
+            #   会跳过 pv<=0 的空壳（安全），但若昨结是陈旧非零值则会亮一个
+            #   永久「切月中」直到下次锚定成功。无昨结就不该声称锚合约口径。
+            row['ref_contract'] = _info18['contract']
         if _info18.get('date'):
             row['ref_prev_date'] = _info18['date']
-        # v1.19 (L1b): 锚合约代码写进行字段。前端「切月中」第二层验证用它经中转拉
-        # 锚合约昨结，与同请求的主连昨结比对，治每日结算翻页的假阳性（前端 v2.23 配套）。
-        row['ref_contract'] = _info18['contract']
     print(f'昨结指纹: {_ref_prev_n} 行写入 ref_prev')
 
     em_ok = em_snap_ok and kline_fail < 3
@@ -2433,7 +2463,7 @@ def main():
         'ref_desc': ref_desc,
         # v2.16.1: 前端版本号 —— 页面拿它和自己内置的 UI_VER 比对，
         # 不一致就自动重载（解决"页面常驻打开时旧 JS 永远不更新"的问题）
-        'ui': '2.30',
+        'ui': '2.31',
         'em_ok': em_ok,
         'sina_ok': sina_ok,
         'kline_fail': kline_fail,

@@ -234,7 +234,9 @@ var TX_MS = 15000;        /* 最新价刷新间隔（毫秒） */
 var JSON_MS = 60000;      /* data.json 检查间隔（毫秒） */
 var FETCH_TIMEOUT_MS = 12000; /* 活跃 fetch 轮询的应用层超时，防止忙碌锁永久卡死 */
 var DATA_CACHE_STALE_MS = 7200000; /* 本地起始价只作 2 小时内的秒开缓存；权威值仍由 data.json 决定 */
-var UI_VER = '2.30';      /* v2.30（2026-12-04）：新增「换月未修正」小标 —— 云端 roll='suspect'
+var UI_VER = '2.31';      /* v2.31（2026-12-04）：切月中不再吞掉换月说明（并入 tooltip）；
+                             死代码清理 + 护栏/穿越/参考点边界加固（云端 v1.31）。
+                             ---------- v2.30（2026-12-04）：新增「换月未修正」小标 —— 云端 roll='suspect'
                              （已确认换月但既穿越失败又无昨结可退，起始价仍是旧口径）；
                              原本这类行静默无标记，用户会当成可信数据。
                              ---------- v2.28（2026-11-27）：轮询超时自愈、旧起始价缓存拦截；云端修铁矿同值误标 ——
@@ -1062,7 +1064,15 @@ function render(){
     /* v2.10: 基准价 = 云端值（默认）或本页即时现算值（云端档位落后时） */
     var bq = baseQuoteOf(r);
     var pm22 = prevFingerprintMark(r);        /* v2.22: 昨结指纹（换月拉锯脱节实时可见） */
-    if(pm22){ bq.mark = pm22.mark; bq.markTip = pm22.markTip; }
+    /* v2.31（D-14）：切月中原本直接覆盖换月标 —— 后端"已按新合约口径修正"这个
+       事实会丢失，用户只看到"切月中"却不知道起始价其实已经被修正过。
+       改为把换月说明并入 tooltip（不改布局，仍只显示一个小标，切月中是更强的
+       实时警示）。 */
+    if(pm22){
+      var _keep = bq.mark ? ('｜后端标记「' + bq.mark + '」：' + (bq.markTip || '')) : '';
+      bq.mark = pm22.mark;
+      bq.markTip = pm22.markTip + _keep;
+    }
     var chg = r.chg, pct = r.pct;
     if(q && bq.close!=null && last!=null && bq.close>0){
       chg = last - bq.close;                     /* 前端即时重算：最新价 - 起始价 */

@@ -875,6 +875,31 @@ class GuardCloseCaliberTests(unittest.TestCase):
     def test_missing_close_passes(self):
         self.assertEqual(fetch.guard_close_caliber(None, 100.0), (None, True))
 
+    def test_fallback_last_is_used_when_last_missing(self):
+        """v1.31（D-11）：last 缺失时改用 fallback_last 校验，不得直接放行。
+
+        原实现在两个快照源都失败时直接放行 —— 护栏恰好在最需要它的时候失效。
+        """
+        v, ok = fetch.guard_close_caliber(500.0, None, fallback_last=100.0)
+        self.assertFalse(ok, 'last 缺失时应改用 fallback_last 校验并拒绝污染值')
+        self.assertEqual(v, 500.0)
+
+    def test_fallback_last_can_also_recover_units(self):
+        v, ok = fetch.guard_close_caliber(618.873, None, fallback_last=6.17)
+        self.assertTrue(ok)
+        self.assertAlmostEqual(v, 6.18873, places=5)
+
+    def test_fallback_last_within_range_passes(self):
+        v, ok = fetch.guard_close_caliber(101.0, None, fallback_last=100.0)
+        self.assertTrue(ok)
+        self.assertEqual(v, 101.0)
+
+    def test_both_last_and_fallback_missing_passes(self):
+        """两者都缺才真正无从校验 → 保守放行。"""
+        self.assertEqual(
+            fetch.guard_close_caliber(500.0, None, fallback_last=None),
+            (500.0, True))
+
 
 class RefPointCoveredTests(unittest.TestCase):
     """v1.28（D-04 ②）：参考点覆盖校验 —— 纯函数，直接测。
@@ -1222,6 +1247,91 @@ class SuspectRolloverTests(unittest.TestCase):
         self.assertNotEqual(row.get('close'), 12220.47,
                             'suspect 行的失真起始价不得被继承')
         self.assertNotEqual(row.get('roll'), 'suspect')
+
+
+class RefContractGateTests(unittest.TestCase):
+    """v1.31（D-13）：ref_contract 必须与 ref_prev 同门槛（无昨结不写）。"""
+
+    def _run(self, prev_settle):
+        fixed_now = datetime(2026, 12, 4, 21, 17)
+        previous = {'contracts': {'CAD': 'CAD2611'}, 'rows': [],
+                    'contracts_seen': {'CAD': '2026-12-04 20:00'}}
+        with tempfile.TemporaryDirectory() as td:
+            fake_file = str(Path(td) / 'fetch.py')
+            (Path(td) / 'data.json').write_text(
+                json.dumps(previous, ensure_ascii=False), encoding='utf-8')
+            with patch('fetch.__file__', fake_file), \
+                    patch('fetch.VARIETIES', [('伦铜', 'M01', None, 'hf_CAD')]), \
+                    patch('fetch.now_cn', return_value=fixed_now), \
+                    patch('fetch.get_night_calendar',
+                          return_value=({'2026-12-04'}, {'2026-12-03'})), \
+                    patch('fetch.sina_snapshot', return_value={'hf_CAD': quote(
+                        12158.85, prev_settle=prev_settle, volume=1234,
+                        time='21:17:00', date='2026-12-04')}), \
+                    patch('fetch.sina_active_contracts', return_value={'CAD': {
+                        'contract': 'CAD2611', 'prev_settle': prev_settle,
+                        'date': '2026-12-04'}}), \
+                    patch('fetch.em_snapshot', return_value={}), \
+                    patch('fetch.sina_minline_today', return_value=[]), \
+                    patch('fetch.time.sleep'):
+                fetch.main()
+            return json.loads((Path(td) / 'data.json').read_text(
+                encoding='utf-8'))['rows'][0]
+
+    def test_no_prev_settle_writes_no_ref_contract(self):
+        """L2 回滚后旧锚 prev_settle=None → 不得声称锚合约口径。"""
+        row = self._run(None)
+        self.assertNotIn('ref_contract', row,
+                         '无昨结时不得写 ref_contract（否则前端可能亮永久「切月中」）')
+        self.assertNotIn('ref_prev', row)
+
+    def test_with_prev_settle_writes_ref_contract(self):
+        row = self._run(12220.47)
+        self.assertEqual(row.get('ref_contract'), 'CAD2611')
+        self.assertAlmostEqual(row.get('ref_prev'), 12220.47, places=2)
+
+
+class FutureRefPointTests(unittest.TestCase):
+    """v1.31（D-12）：参考点落在未来时必须拒绝穿越。
+
+    ref_price_from_bars 遇到第一根 dt > now 就 break，best 退化成【表末根】
+    = 当前价 → 穿越静默变成"close := 当前价"，给出 pct≈0 的假结果。
+    """
+
+    def test_future_reference_point_does_not_degenerate_to_current_price(self):
+        fixed_now = datetime(2026, 12, 4, 21, 17)
+        future_ref = datetime(2026, 12, 5, 23, 0)          # 明天 23:00
+        bars = [(fixed_now.replace(hour=20, minute=m), 12200.0 + m)
+                for m in range(0, 60, 5)]
+        previous = {'contracts': {'CAD': 'CAD2611'}, 'rows': [],
+                    'contracts_seen': {'CAD': '2026-12-04 20:00'}}
+        with tempfile.TemporaryDirectory() as td:
+            fake_file = str(Path(td) / 'fetch.py')
+            (Path(td) / 'data.json').write_text(
+                json.dumps(previous, ensure_ascii=False), encoding='utf-8')
+            with patch('fetch.__file__', fake_file), \
+                    patch('fetch.VARIETIES', [('伦铜', 'M01', None, 'hf_CAD')]), \
+                    patch('fetch.now_cn', return_value=fixed_now), \
+                    patch('fetch.get_night_calendar',
+                          return_value=({'2026-12-04'}, {'2026-12-03'})), \
+                    patch('fetch.night_ref_point', return_value=(future_ref, 'night')), \
+                    patch('fetch.sina_snapshot', return_value={'hf_CAD': quote(
+                        12158.85, prev_settle=12220.47, volume=1234,
+                        time='21:17:00', date='2026-12-04')}), \
+                    patch('fetch.sina_active_contracts', return_value={'CAD': {
+                        'contract': 'CAD2701', 'prev_settle': 12220.47,
+                        'date': '2026-12-04'}}), \
+                    patch('fetch.em_snapshot', return_value={}), \
+                    patch('fetch.sina_minline_today', return_value=bars), \
+                    patch('fetch.time.sleep'):
+                fetch.main()
+            row = json.loads((Path(td) / 'data.json').read_text(
+                encoding='utf-8'))['rows'][0]
+        # 不得把 close 写成"当前价"（那会给出 pct≈0 的假结果）
+        self.assertNotAlmostEqual(row['close'], row['last'], places=2,
+                                  msg='未来参考点不得退化成取表末根（=当前价）')
+        self.assertNotAlmostEqual(row['pct'] or 0, 0.0, places=2,
+                                  msg='不得给出 pct≈0 的假结果')
 
 
 if __name__ == '__main__':
