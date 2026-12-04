@@ -985,5 +985,135 @@ class SelfCheckCoverageIntegrationTests(unittest.TestCase):
         self.assertNotIn('roll', row, '护栏拒绝后不得打换月标')
 
 
+class RefSlotTests(unittest.TestCase):
+    """v1.29（D-09）：档位提取 —— 区分同名同 code 的多档行。"""
+
+    def test_parses_hour_minute(self):
+        self.assertEqual(fetch._ref_slot('11-30 23:00'), '23:00')
+        self.assertEqual(fetch._ref_slot('12-01 02:30'), '02:30')
+        self.assertEqual(fetch._ref_slot('12-04 11:30'), '11:30')
+
+    def test_unparsable_returns_none(self):
+        for ref in ('昨结', '换月', None, '', '11-27美', '12-04 14:50收'):
+            with self.subTest(ref=ref):
+                self.assertIsNone(fetch._ref_slot(ref))
+
+    def test_two_wti_slots_are_distinguishable(self):
+        """原油两档同名同 code，只有档位不同 —— 这正是 D-09 的根因。"""
+        self.assertNotEqual(fetch._ref_slot('11-30 23:00'),
+                            fetch._ref_slot('12-01 02:30'))
+
+
+class ZombieAnchorTests(unittest.TestCase):
+    """v1.29（D-01）：僵尸锚 —— 长期未被 contracts_now 确认的锚必须剔除。
+
+    根因：某 sym 锚定失败时不进 contracts_now，但 prev_contracts 里的旧值
+    【永不剔除】，rollover_syms 又无年龄限制地拿它比对 —— 几个月前的死合约
+    会被当成"前一任主力"，日后锚到新合约时凭空造一次换月修正。
+    """
+
+    def _run(self, previous, new_contract):
+        fixed_now = datetime(2026, 12, 4, 21, 17)
+        with tempfile.TemporaryDirectory() as td:
+            fake_file = str(Path(td) / 'fetch.py')
+            (Path(td) / 'data.json').write_text(
+                json.dumps(previous, ensure_ascii=False), encoding='utf-8')
+            with patch('fetch.__file__', fake_file), \
+                    patch('fetch.VARIETIES', [('伦铜', 'M01', None, 'hf_CAD')]), \
+                    patch('fetch.now_cn', return_value=fixed_now), \
+                    patch('fetch.get_night_calendar',
+                          return_value=({'2026-12-04'}, {'2026-12-03'})), \
+                    patch('fetch.sina_snapshot', return_value={'hf_CAD': quote(
+                        12158.85, prev_settle=12220.47, volume=1234,
+                        time='21:17:00', date='2026-12-04')}), \
+                    patch('fetch.sina_active_contracts', return_value={'CAD': {
+                        'contract': new_contract, 'prev_settle': 12220.47,
+                        'date': '2026-12-04'}}), \
+                    patch('fetch.em_snapshot', return_value={}), \
+                    patch('fetch.sina_minline_today', return_value=[]), \
+                    patch('fetch.time.sleep'):
+                fetch.main()
+            return json.loads((Path(td) / 'data.json').read_text(encoding='utf-8'))
+
+    def _previous(self, seen_ts):
+        prev = {'contracts': {'CAD': 'CAD2611'}, 'rows': []}
+        if seen_ts is not None:
+            prev['contracts_seen'] = {'CAD': seen_ts}
+        return prev
+
+    def test_long_unconfirmed_anchor_is_dropped(self):
+        """33 天未确认的锚 = 僵尸 → 剔除，不得据它触发换月。"""
+        data = self._run(self._previous('2026-11-01 10:00'), 'CAD2701')
+        row = data['rows'][0]
+        self.assertNotIn('roll', row, '僵尸锚必须被剔除，不得凭空造一次换月')
+        # 僵尸锚 CAD2611 不得残留；本轮新锚 CAD2701 必须正常写盘
+        self.assertNotEqual(data['contracts'].get('CAD'), 'CAD2611',
+                            '僵尸锚不得再写盘')
+        self.assertEqual(data['contracts'].get('CAD'), 'CAD2701')
+
+    def test_recent_unconfirmed_anchor_is_kept(self):
+        """1 天未确认的锚可能是刚换月 → 必须保留（不得漏检真实换月）。"""
+        data = self._run(self._previous('2026-12-03 21:17'), 'CAD2701')
+        row = data['rows'][0]
+        self.assertEqual(row['roll'], 'fix', '近期锚必须保留，真实换月不能漏检')
+        self.assertEqual(row['ref_contract'], 'CAD2701')
+
+    def test_missing_seen_field_keeps_everything(self):
+        """旧 data.json 无 contracts_seen → 无从判断 → 全部保留（渐进式部署）。"""
+        data = self._run(self._previous(None), 'CAD2701')
+        row = data['rows'][0]
+        self.assertEqual(row['roll'], 'fix', '首轮无时间戳时行为必须与修复前一致')
+
+    def test_seen_field_is_written_for_confirmed_anchors(self):
+        """本轮确认的锚必须写入时间戳，否则下一轮无从判断僵尸。"""
+        data = self._run(self._previous(None), 'CAD2701')
+        self.assertIn('CAD', data['contracts_seen'])
+        self.assertEqual(data['contracts_seen']['CAD'], '2026-12-04 21:17')
+
+
+class LegacyChannelDedupTests(unittest.TestCase):
+    """v1.29（D-05）：去重必须跑在遗留通道【之后】。
+
+    原位置在 v1.16 段之后、遗留通道之前，而遗留通道才设置 roll='fix' ——
+    锚定失败的品种（原油两档同 code 同 last）会产出两条数值全等的行，
+    去重已经跑完、拦不住。
+    """
+
+    def test_legacy_channel_duplicates_are_removed(self):
+        fixed_now = datetime(2026, 12, 4, 23, 10)
+        # 锚定失败 → 两行都走遗留通道；bars 与 last 完全相同 → 修正后数值全等
+        stale_bars = [(fixed_now.replace(hour=22, minute=m), 83.0 + m * 0.01)
+                      for m in range(0, 50, 5)]
+        previous = {'contracts': {}, 'rows': []}
+        with tempfile.TemporaryDirectory() as td:
+            fake_file = str(Path(td) / 'fetch.py')
+            (Path(td) / 'data.json').write_text(
+                json.dumps(previous, ensure_ascii=False), encoding='utf-8')
+            with patch('fetch.__file__', fake_file), \
+                    patch('fetch.VARIETIES', [
+                        ('WTI原油(23:00)', 'M23', '102.CL00Y', 'hf_CL'),
+                        ('WTI原油(02:30)', 'M0230', '102.CL00Y', 'hf_CL'),
+                    ]), \
+                    patch('fetch.now_cn', return_value=fixed_now), \
+                    patch('fetch.get_night_calendar',
+                          return_value=({'2026-12-04'}, {'2026-12-03'})), \
+                    patch('fetch.sina_snapshot', return_value={'hf_CL': quote(
+                        82.0, prev_settle=84.36, volume=1234,
+                        time='23:10:00', date='2026-12-04')}), \
+                    patch('fetch.sina_active_contracts', return_value={}), \
+                    patch('fetch.em_snapshot', return_value={}), \
+                    patch('fetch.sina_minline_today', return_value=stale_bars), \
+                    patch('fetch.time.sleep'):
+                fetch.main()
+            rows = json.loads((Path(td) / 'data.json').read_text(
+                encoding='utf-8'))['rows']
+        fixed = [r for r in rows if r.get('roll') == 'fix']
+        if len(fixed) >= 2:
+            keys = {(r['code'], r['close'], r['last'], r['chg']) for r in fixed}
+            self.assertEqual(len(keys), len(fixed),
+                             '遗留通道产出的数值全等重复行必须被去重')
+        self.assertLessEqual(len(rows), 2, '不得因去重顺序问题多出重复行')
+
+
 if __name__ == '__main__':
     unittest.main()

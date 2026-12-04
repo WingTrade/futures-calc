@@ -338,6 +338,20 @@ ROLLOVER_NO_CONTRACT = {
     '伦敦银现货': True,
 }
 
+# v1.29: 锚多久未被 contracts_now 确认就算僵尸（见主流程「僵尸锚剔除」）。
+#   真实换月期间旧合约通常在数日内仍有报价/仍被锚定；超过一周未确认的锚
+#   基本可判定为死合约残留。取 7 天：保守，宁可晚剔除也不误删刚换月的锚。
+ZOMBIE_ANCHOR_DAYS = 7
+
+
+def _ref_slot(ref):
+    """v1.29: 从 ref 文本提取档位（HH:MM）；无法解析返回 None。
+
+    用于区分同名同 code 的多档行（原油 23:00 / 02:30）。
+    """
+    _m = re.match(r'^\d{2}-\d{2} (\d{2}):(\d{2})$', ref or '')
+    return f'{_m.group(1)}:{_m.group(2)}' if _m else None
+
 
 def is_no_contract(name):
     """v1.27: 该品种是否没有月份合约（现货等）。
@@ -1486,16 +1500,50 @@ def main():
     # v1.16: 同时读顶层 contracts（上一轮的主力合约锚），供换月判定。
     prev_rows = []
     prev_contracts = {}
+    prev_seen = {}
     prev_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data.json')
     try:
         with open(prev_path, encoding='utf-8') as f:
             _prev_data = json.load(f) or {}
         prev_rows = _prev_data.get('rows') or []
         prev_contracts = _prev_data.get('contracts') or {}
+        # v1.29: 每个锚最后一次被本轮 contracts_now 确认的时间戳（见僵尸锚剔除）
+        prev_seen = _prev_data.get('contracts_seen') or {}
         print(f'续接: 读到上一版 data.json, {len(prev_rows)} 行, 合约锚 {len(prev_contracts)} 个')
     except Exception:
-        prev_rows, prev_contracts = [], {}
+        prev_rows, prev_contracts, prev_seen = [], {}, {}
         print('续接: 无上一版 data.json（首次运行）')
+
+    # v1.29: 僵尸锚剔除（D-01）
+    #   某 sym 锚定失败时不进 contracts_now，但 prev_contracts 里的旧值【永不剔除】，
+    #   而 rollover_syms 又无年龄限制地拿它比对 —— 几个月前的死合约会被当成
+    #   "前一任主力"，日后锚到新合约时【凭空造一次换月修正】。
+    #   实测佐证：线上 contracts 含 CAD=CAD2611（项目记录记为坏合约，只有 1 根
+    #   09-01 旧数据），而伦铜行无 ref_contract → 证明那轮 contracts_now 缺 CAD
+    #   但旧锚存活。
+    #
+    #   为什么用【时间】而不是"旧合约当前无报价"判僵尸：真实换月时旧合约也可能
+    #   刚好停牌，用报价判断会【漏检真实换月】。僵尸锚的真正特征是长期未被确认。
+    #   剔除是保守方向（宁漏检不误伤）：长期锚不出的品种，不该凭陈旧锚触发修正。
+    #
+    #   旧 data.json 无 contracts_seen 字段 → 无从判断 → 全部保留，行为与现在一致
+    #   （渐进式部署，首轮零行为变化）。
+    _zombies = []
+    for _s in list(prev_contracts):
+        _ts = prev_seen.get(_s)
+        if not _ts:
+            continue
+        try:
+            _age = (now - datetime.strptime(_ts, '%Y-%m-%d %H:%M')).days
+        except (ValueError, TypeError):
+            continue
+        if _age > ZOMBIE_ANCHOR_DAYS:
+            _zombies.append((_s, prev_contracts[_s], _age))
+            prev_contracts.pop(_s, None)
+            prev_seen.pop(_s, None)
+    if _zombies:
+        print('僵尸锚剔除: ' + ', '.join(
+            f'{s}={c}({d}天未确认)' for s, c, d in _zombies))
     prev_by_key = {}
     prev_by_name = {}
     prev_special = {}   # v1.9.1: 换月修正行（note 含"换月"），供过渡期兜底继承
@@ -1518,7 +1566,14 @@ def main():
             #   （如伦敦银现货 45.90）继承到【另一个档位/参考时点】，
             #   造成跨档位的错误统计结果传播。
             if not is_no_contract(_r.get('name')):
-                prev_special.setdefault(_r.get('name'), _r)
+                # v1.29（D-09）：键必须带【档位】。原油两档同名（'WTI原油'）且
+                #   同 code（hf_CL），只有参考时点不同 —— 原实现只按 name 键，
+                #   setdefault 只存第一档（23:00），02:30 档取价失败时会继承
+                #   23:00 档的 close 与 ref，报出跨档位的错误统计结果。
+                #   退化行的 ref 已被改成「昨结」，原时点在 roll_src 里，需还原。
+                _slot = _ref_slot(_r.get('roll_src') or _r.get('ref'))
+                if _slot:
+                    prev_special.setdefault((_r.get('name'), _slot), _r)
 
     # v1.16: 换月集合 = {sym: (旧合约, 新合约)}，本轮锚 vs 上一轮锚。
     # 锚定判不出的品种不进集合（走旧价格区间通道兜底）；首轮回无锚可比对，自然为空。
@@ -1825,12 +1880,17 @@ def main():
         # v1.27: 无月份合约品种（现货）的「换月修正行」必为误报产物，不走这条兜底
         #   —— 否则会把误报的昨结口径继承到另一个档位/参考时点（prev_special 构建处
         #   已排除，此处是第二道防线，防止日后改动把防线拆掉）。
-        if p is None and not is_no_contract(row['name']) and row['name'] in prev_special:
-            p = prev_special[row['name']]
-            if p is not None:
-                row['ref'] = p.get('ref')
-                if row['ref'] == '换月':
-                    row['ref'] = '昨结'   # v1.20: 旧版「换月」大字行平滑迁移到新形态（主文字=昨结）
+        # v1.29（D-09）：必须【同档】才继承 —— 原油两档同名同 code，原实现只按
+        #   name 查，02:30 档取价失败时会继承 23:00 档的 close 与 ref，报出跨档位的
+        #   错误统计结果。档位取本行 ref 的 HH:MM；解析不出则不继承（保守跌回「缺」）。
+        if p is None and not is_no_contract(row['name']):
+            _slot17 = _ref_slot(row.get('ref'))
+            if _slot17:
+                p = prev_special.get((row['name'], _slot17))
+                if p is not None:
+                    row['ref'] = p.get('ref')
+                    if row['ref'] == '换月':
+                        row['ref'] = '昨结'   # v1.20: 旧版「换月」大字行平滑迁移到新形态（主文字=昨结）
         if p is None:
             continue
         row['close'] = p['close']
@@ -2154,22 +2214,10 @@ def main():
     if fix17_keep or fix17_kline:
         print(f'换月续存: {fix17_keep} 行沿用, 自检修正: {fix17_kline} 行')
 
-    # v1.16.2: 换月去重 —— 原油这类同品种分两档（23:00 / 02:30）的品种，
-    # 换月修正后两行都退化为「同一个新合约昨结 + 同一个最新价」，数字完全重复，
-    # 页面上并排显示两条毫无意义（用户要求只留一条）。
-    # 判定严格：同 code + 都 roll='fix' + close/last/chg 全等才去重；
-    # 正常轮次两档参考时点不同、价格不同，绝不会触发。
-    _seen_dup = {}
-    _dedup_rows = []
-    for row in rows:
-        if row.get('roll') == 'fix' and row.get('code'):
-            _k = (row['code'], row.get('close'), row.get('last'), row.get('chg'))
-            if _k in _seen_dup:
-                print(f"换月去重: {row['name']}（{row.get('ref')}）与上一条数值全等，去掉重复行")
-                continue
-            _seen_dup[_k] = True
-        _dedup_rows.append(row)
-    rows = _dedup_rows
+    # v1.29: 换月去重已移到【遗留通道之后】（见下方 v1.16.2 段）——
+    #   原位置在这里（v1.16 段之后、遗留通道之前），而遗留通道才设置 roll='fix'，
+    #   于是锚定失败的品种（原油双档同 code 同 last）会产出两条完全相同的行，
+    #   去重已经跑完、拦不住。详见下方注释。
 
     # ---------------- v1.9：换月检测（参考价失真自动修正） ----------------
     # 主连换月时，若"参考时点"落在换月前（参考价=老合约价），而行情已切到新合约，
@@ -2258,6 +2306,29 @@ def main():
     else:
         print('换月检测: 未发现疑似换月失真')
 
+    # ---------------- v1.16.2：换月去重（v1.29 移到此处）----------------
+    # 原油这类同品种分两档（23:00 / 02:30）的品种，换月修正后两行都退化为
+    # 「同一个新合约昨结 + 同一个最新价」，数字完全重复，页面上并排显示两条
+    # 毫无意义（用户要求只留一条）。
+    # 判定严格：同 code + 都 roll='fix' + close/last/chg 全等才去重；
+    # 正常轮次两档参考时点不同、价格不同，绝不会触发。
+    #
+    # v1.29（D-05）：原位置在 v1.16 段之后、遗留通道【之前】，而遗留通道才设置
+    #   roll='fix' —— 锚定失败的品种（此时两行都走遗留通道，bars_row 与 last
+    #   完全相同）会产出两条数值全等的行，而去重已经跑完、拦不住。
+    #   移到遗留通道之后，两条路径产出的重复行都能被拦住。
+    _seen_dup = {}
+    _dedup_rows = []
+    for row in rows:
+        if row.get('roll') == 'fix' and row.get('code'):
+            _k = (row['code'], row.get('close'), row.get('last'), row.get('chg'))
+            if _k in _seen_dup:
+                print(f"换月去重: {row['name']}（{row.get('ref')}）与上一条数值全等，去掉重复行")
+                continue
+            _seen_dup[_k] = True
+        _dedup_rows.append(row)
+    rows = _dedup_rows
+
     # ---------------- v1.18 (L1): 昨结指纹（ref_prev / ref_prev_date）----------------
     # 给每行写入「起始价口径合约的昨结算」+「该昨结的数据日期」。前端实时通道快照
     # 的昨结（腾讯/新浪 f[7]，每 15 秒都在返回）与之比对：同交易日但不相等（>0.1%）
@@ -2307,6 +2378,11 @@ def main():
         # 保证"跨轮比对"不断链；页面顺带展示当前主力合约。
         'contracts': {**prev_contracts,
                       **{s: i['contract'] for s, i in contracts_now.items()}},
+        # v1.29: 每个锚最后一次被本轮 contracts_now 确认的时间戳。
+        #   前端不读此字段（零影响）；仅供下一轮识别僵尸锚（见僵尸锚剔除）。
+        #   僵尸锚已在上面从 prev_contracts/prev_seen 剔除，不会再写盘。
+        'contracts_seen': {**prev_seen,
+                           **{s: f'{now:%Y-%m-%d %H:%M}' for s in contracts_now}},
         'rows': rows,
     }
     out = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data.json')
