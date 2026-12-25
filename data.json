@@ -1,13 +1,13 @@
 {
- "generated_at": "2026-12-25 12:45",
- "mode": "m1130",
- "title": "对比11:30涨跌统计",
- "mode_desc": "隔夜",
- "ref_desc": "参考: 今日 11:30",
+ "generated_at": "2026-12-25 16:11",
+ "mode": "day",
+ "title": "对比15:00涨跌统计（日间）",
+ "mode_desc": "日间（对比今日15:00）",
+ "ref_desc": "参考: 今日 15:00",
  "ui": "2.32",
  "em_ok": false,
  "sina_ok": true,
- "kline_fail": 19,
+ "kline_fail": 23,
  "contracts": {
   "CL": "CL2702",
   "OIL": "OIL2703",
@@ -28,22 +28,22 @@
   "HG": "HG2703"
  },
  "contracts_seen": {
-  "BO": "2026-12-25 12:45",
-  "CHA50CFD": "2026-12-25 12:45",
-  "CL": "2026-12-25 12:45",
-  "CT": "2026-12-25 12:45",
-  "FCPO": "2026-12-25 12:45",
-  "FEF": "2026-12-25 12:45",
-  "GC": "2026-12-25 12:45",
-  "HG": "2026-12-25 12:45",
-  "HO": "2026-12-25 12:45",
-  "NG": "2026-12-25 12:45",
-  "OIL": "2026-12-25 12:45",
-  "RS": "2026-12-25 12:45",
-  "RSS3": "2026-12-25 12:45",
-  "S": "2026-12-25 12:45",
-  "SI": "2026-12-25 12:45",
-  "SM": "2026-12-25 12:45"
+  "BO": "2026-12-25 16:11",
+  "CHA50CFD": "2026-12-25 16:11",
+  "CL": "2026-12-25 16:11",
+  "CT": "2026-12-25 16:11",
+  "FCPO": "2026-12-25 16:11",
+  "FEF": "2026-12-25 16:11",
+  "GC": "2026-12-25 16:11",
+  "HG": "2026-12-25 16:11",
+  "HO": "2026-12-25 16:11",
+  "NG": "2026-12-25 16:11",
+  "OIL": "2026-12-25 16:11",
+  "RS": "2026-12-25 16:11",
+  "RSS3": "2026-12-25 16:11",
+  "S": "2026-12-25 16:11",
+  "SI": "2026-12-25 16:11",
+  "SM": "2026-12-25 16:11"
  },
  "rows": [
   {
@@ -55,9 +55,9 @@
    "flag": false,
    "note": "",
    "code": "hf_CL",
-   "ref": "12-25 11:30",
+   "ref": "12-25 15:00",
    "ref_actual": "12-25 02:44",
-   "gap_min": 526,
+   "gap_min": 736,
    "ref_prev": 81.29,
    "ref_contract": "CL2702",
    "ref_prev_date": "2026-12-25"
@@ -71,9 +71,9 @@
    "flag": false,
    "note": "",
    "code": "hf_OIL",
-   "ref": "12-25 11:30",
+   "ref": "12-25 15:00",
    "ref_actual": "12-25 03:00",
-   "gap_min": 510,
+   "gap_min": 720,
    "ref_prev": 88.45,
    "ref_contract": "OIL2703",
    "ref_prev_date": "2026-12-25"
@@ -87,9 +87,9 @@
    "flag": false,
    "note": "",
    "code": "hf_GC",
-   "ref": "12-25 11:30",
+   "ref": "12-25 15:00",
    "ref_actual": "12-25 02:44",
-   "gap_min": 526,
+   "gap_min": 736,
    "ref_prev": 3618.6,
    "ref_contract": "GC2702",
    "ref_prev_date": "2026-12-25"
@@ -103,9 +103,9 @@
    "flag": false,
    "note": "",
    "code": "hf_SI",
-   "ref": "12-25 11:30",
+   "ref": "12-25 15:00",
    "ref_actual": "12-25 02:44",
-   "gap_min": 526,
+   "gap_min": 736,
    "ref_prev": 41.807,
    "ref_contract": "SI2703",
    "ref_prev_date": "2026-12-25"
@@ -119,9 +119,9 @@
    "flag": false,
    "note": "",
    "code": "hf_XAG",
-   "ref": "12-25 11:30",
+   "ref": "12-25 15:00",
    "ref_actual": "12-25 02:44",
-   "gap_min": 526
+   "gap_min": 736
   },
   {
    "name": "伦铝",
@@ -132,9 +132,9 @@
    "flag": false,
    "note": "",
    "code": "hf_AHD",
-   "ref": "12-25 11:30",
+   "ref": "12-25 15:00",
    "ref_actual": "12-25 02:59",
-   "gap_min": 511
+   "gap_min": 721
   },
   {
    "name": "伦锌",
@@ -145,9 +145,9 @@
    "flag": false,
    "note": "",
    "code": "hf_ZSD",
-   "ref": "12-25 11:30",
+   "ref": "12-25 15:00",
    "ref_actual": "12-25 02:59",
-   "gap_min": 511
+   "gap_min": 721
   },
   {
    "name": "伦镍",
@@ -158,9 +158,9 @@
    "flag": false,
    "note": "",
    "code": "hf_NID",
-   "ref": "12-25 11:30",
+   "ref": "12-25 15:00",
    "ref_actual": "12-25 02:59",
-   "gap_min": 511
+   "gap_min": 721
   },
   {
    "name": "伦锡",
@@ -171,9 +171,9 @@
    "flag": false,
    "note": "",
    "code": "hf_SND",
-   "ref": "12-25 11:30",
+   "ref": "12-25 15:00",
    "ref_actual": "12-25 02:17",
-   "gap_min": 553
+   "gap_min": 763
   },
   {
    "name": "美铜",
@@ -184,9 +184,9 @@
    "flag": false,
    "note": "",
    "code": "hf_HG",
-   "ref": "12-25 11:30",
+   "ref": "12-25 15:00",
    "ref_actual": "12-25 02:44",
-   "gap_min": 526,
+   "gap_min": 736,
    "ref_prev": 547.15,
    "ref_contract": "HG2703",
    "ref_prev_date": "2026-12-25"
@@ -200,9 +200,9 @@
    "flag": false,
    "note": "",
    "code": "hf_CAD",
-   "ref": "12-25 11:30",
+   "ref": "12-25 15:00",
    "ref_actual": "12-25 02:59",
-   "gap_min": 511
+   "gap_min": 721
   },
   {
    "name": "伦铅",
@@ -213,9 +213,9 @@
    "flag": false,
    "note": "",
    "code": "hf_PBD",
-   "ref": "12-25 11:30",
+   "ref": "12-25 15:00",
    "ref_actual": "12-25 02:59",
-   "gap_min": 511
+   "gap_min": 721
   },
   {
    "name": "美燃油",
@@ -226,9 +226,9 @@
    "flag": false,
    "note": "",
    "code": "hf_HO",
-   "ref": "12-25 11:30",
+   "ref": "12-25 15:00",
    "ref_actual": "12-25 02:44",
-   "gap_min": 526,
+   "gap_min": 736,
    "ref_prev": 3.295,
    "ref_contract": "HO2702",
    "ref_prev_date": "2026-12-25"
@@ -242,9 +242,9 @@
    "flag": false,
    "note": "",
    "code": "hf_NG",
-   "ref": "12-25 11:30",
+   "ref": "12-25 15:00",
    "ref_actual": "12-25 02:44",
-   "gap_min": 526,
+   "gap_min": 736,
    "ref_prev": 2.37,
    "ref_contract": "NG2703",
    "ref_prev_date": "2026-12-25"
@@ -258,9 +258,9 @@
    "flag": false,
    "note": "",
    "code": "hf_S",
-   "ref": "12-25 11:30",
+   "ref": "12-25 15:00",
    "ref_actual": "12-25 02:04",
-   "gap_min": 566,
+   "gap_min": 776,
    "ref_prev": 1284.25,
    "ref_contract": "S2703",
    "ref_prev_date": "2026-12-25"
@@ -274,9 +274,9 @@
    "flag": false,
    "note": "",
    "code": "hf_SM",
-   "ref": "12-25 11:30",
+   "ref": "12-25 15:00",
    "ref_actual": "12-25 02:04",
-   "gap_min": 566,
+   "gap_min": 776,
    "ref_prev": 346.6,
    "ref_contract": "SM2703",
    "ref_prev_date": "2026-12-25"
@@ -290,9 +290,9 @@
    "flag": false,
    "note": "",
    "code": "hf_BO",
-   "ref": "12-25 11:30",
+   "ref": "12-25 15:00",
    "ref_actual": "12-25 02:04",
-   "gap_min": 566,
+   "gap_min": 776,
    "ref_prev": 58.49,
    "ref_contract": "BO2703",
    "ref_prev_date": "2026-12-25"
@@ -306,9 +306,9 @@
    "flag": false,
    "note": "",
    "code": "hf_RS",
-   "ref": "12-25 11:30",
+   "ref": "12-25 15:00",
    "ref_actual": "12-25 01:59",
-   "gap_min": 571,
+   "gap_min": 781,
    "ref_prev": 17.67,
    "ref_contract": "RS2703",
    "ref_prev_date": "2026-12-25"
@@ -322,9 +322,9 @@
    "flag": false,
    "note": "",
    "code": "hf_CT",
-   "ref": "12-25 11:30",
+   "ref": "12-25 15:00",
    "ref_actual": "12-25 02:04",
-   "gap_min": 566,
+   "gap_min": 776,
    "ref_prev": 89.45,
    "ref_contract": "CT2703",
    "ref_prev_date": "2026-12-25"
@@ -338,9 +338,9 @@
    "flag": false,
    "note": "",
    "code": "hf_FCPO",
-   "ref": "12-25 11:30",
+   "ref": "12-25 15:00",
    "ref_actual": "12-24 17:59",
-   "gap_min": 1051,
+   "gap_min": 1261,
    "ref_prev": 4679.0,
    "ref_contract": "FCPO2703",
    "ref_prev_date": "2026-12-24"
@@ -354,26 +354,26 @@
    "flag": false,
    "note": "",
    "code": "hf_FEF",
-   "ref": "12-25 11:30",
+   "ref": "12-25 15:00",
    "ref_actual": "12-25 05:14",
-   "gap_min": 376,
+   "gap_min": 586,
    "ref_prev": 85.75,
    "ref_contract": "FEF2701",
    "ref_prev_date": "2026-12-25"
   },
   {
    "name": "日橡胶",
-   "close": 469.0,
-   "last": 467.2,
-   "chg": -1.8000000000000114,
-   "pct": -0.38379530916844595,
+   "close": 465.8,
+   "last": 463.3,
+   "chg": -2.5,
+   "pct": -0.536711034778875,
    "flag": false,
    "note": "",
    "code": "hf_RSS3",
-   "ref": "12-25 11:30",
-   "ref_actual": "12-25 10:03",
-   "gap_min": 87,
-   "ref_prev": 471.3,
+   "ref": "12-25 14:50",
+   "ref_actual": "12-25 14:50",
+   "gap_min": 0,
+   "ref_prev": 467.6,
    "ref_contract": "RSS32705",
    "ref_prev_date": "2026-12-25"
   },
@@ -415,22 +415,6 @@
    "ref": "12-24美",
    "ref_actual": null,
    "gap_min": null
-  },
-  {
-   "name": "富时A50",
-   "close": 12696.63,
-   "last": 12697.52,
-   "chg": 0.8900000000012369,
-   "pct": 0.007009734079052764,
-   "flag": false,
-   "note": "",
-   "code": "hf_CHA50CFD",
-   "ref": "12-25 11:30",
-   "ref_actual": "12-25 11:30",
-   "gap_min": 0,
-   "ref_prev": 12690.0,
-   "ref_contract": "CHA50CFD2612",
-   "ref_prev_date": "2026-12-25"
   }
  ]
 }
