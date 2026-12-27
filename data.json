@@ -1,12 +1,12 @@
 {
- "generated_at": "2026-12-27 21:46",
+ "generated_at": "2026-12-27 23:01",
  "mode": "night",
  "title": "隔夜涨跌统计",
  "mode_desc": "隔夜",
  "ref_desc": "参考(有色01:00/贵金属02:30/其他23:00): 23:00→12-25 23:00  01:00→12-26 01:00  02:30→12-26 02:30",
  "ui": "2.32",
  "em_ok": false,
- "sina_ok": false,
+ "sina_ok": true,
  "kline_fail": 23,
  "contracts": {
   "CL": "CL2702",
@@ -28,22 +28,22 @@
   "HG": "HG2703"
  },
  "contracts_seen": {
-  "BO": "2026-12-27 18:46",
-  "CHA50CFD": "2026-12-27 18:46",
-  "CL": "2026-12-27 18:46",
-  "CT": "2026-12-27 18:46",
-  "FCPO": "2026-12-27 18:46",
-  "FEF": "2026-12-27 18:46",
-  "GC": "2026-12-27 18:46",
-  "HG": "2026-12-27 18:46",
-  "HO": "2026-12-27 18:46",
-  "NG": "2026-12-27 18:46",
-  "OIL": "2026-12-27 18:46",
-  "RS": "2026-12-27 18:46",
-  "RSS3": "2026-12-27 18:46",
-  "S": "2026-12-27 18:46",
-  "SI": "2026-12-27 18:46",
-  "SM": "2026-12-27 18:46"
+  "BO": "2026-12-27 23:01",
+  "CHA50CFD": "2026-12-27 23:01",
+  "CL": "2026-12-27 23:01",
+  "CT": "2026-12-27 23:01",
+  "FCPO": "2026-12-27 23:01",
+  "FEF": "2026-12-27 23:01",
+  "GC": "2026-12-27 23:01",
+  "HG": "2026-12-27 23:01",
+  "HO": "2026-12-27 23:01",
+  "NG": "2026-12-27 23:01",
+  "OIL": "2026-12-27 23:01",
+  "RS": "2026-12-27 23:01",
+  "RSS3": "2026-12-27 23:01",
+  "S": "2026-12-27 23:01",
+  "SI": "2026-12-27 23:01",
+  "SM": "2026-12-27 23:01"
  },
  "rows": [
   {
@@ -57,7 +57,10 @@
    "code": "hf_CL",
    "ref": "12-25 23:00",
    "ref_actual": "12-25 02:44",
-   "gap_min": 1216
+   "gap_min": 1216,
+   "ref_prev": 81.29,
+   "ref_contract": "CL2702",
+   "ref_prev_date": "2026-12-25"
   },
   {
    "name": "WTI原油",
@@ -70,7 +73,10 @@
    "code": "hf_CL",
    "ref": "12-26 02:30",
    "ref_actual": "12-25 02:44",
-   "gap_min": 1426
+   "gap_min": 1426,
+   "ref_prev": 81.29,
+   "ref_contract": "CL2702",
+   "ref_prev_date": "2026-12-25"
   },
   {
    "name": "布伦特原油",
@@ -83,7 +89,10 @@
    "code": "hf_OIL",
    "ref": "12-25 23:00",
    "ref_actual": "12-25 03:00",
-   "gap_min": 1200
+   "gap_min": 1200,
+   "ref_prev": 88.45,
+   "ref_contract": "OIL2703",
+   "ref_prev_date": "2026-12-25"
   },
   {
    "name": "布伦特原油",
@@ -96,7 +105,10 @@
    "code": "hf_OIL",
    "ref": "12-26 02:30",
    "ref_actual": "12-25 03:00",
-   "gap_min": 1410
+   "gap_min": 1410,
+   "ref_prev": 88.45,
+   "ref_contract": "OIL2703",
+   "ref_prev_date": "2026-12-25"
   },
   {
    "name": "美黄金",
@@ -109,7 +121,10 @@
    "code": "hf_GC",
    "ref": "12-26 02:30",
    "ref_actual": "12-25 02:44",
-   "gap_min": 1426
+   "gap_min": 1426,
+   "ref_prev": 3618.6,
+   "ref_contract": "GC2702",
+   "ref_prev_date": "2026-12-25"
   },
   {
    "name": "美白银",
@@ -122,14 +137,17 @@
    "code": "hf_SI",
    "ref": "12-26 02:30",
    "ref_actual": "12-25 02:44",
-   "gap_min": 1426
+   "gap_min": 1426,
+   "ref_prev": 41.807,
+   "ref_contract": "SI2703",
+   "ref_prev_date": "2026-12-25"
   },
   {
    "name": "伦敦银现货",
    "close": 42.618,
-   "last": 42.618,
-   "chg": 0.0,
-   "pct": 0.0,
+   "last": 42.62,
+   "chg": 0.001999999999995339,
+   "pct": 0.00469285278519719,
    "flag": false,
    "note": "",
    "code": "hf_XAG",
@@ -200,7 +218,10 @@
    "code": "hf_HG",
    "ref": "12-26 01:00",
    "ref_actual": "12-25 02:44",
-   "gap_min": 1336
+   "gap_min": 1336,
+   "ref_prev": 547.15,
+   "ref_contract": "HG2703",
+   "ref_prev_date": "2026-12-25"
   },
   {
    "name": "伦铜",
@@ -239,7 +260,10 @@
    "code": "hf_HO",
    "ref": "12-25 23:00",
    "ref_actual": "12-25 02:44",
-   "gap_min": 1216
+   "gap_min": 1216,
+   "ref_prev": 3.295,
+   "ref_contract": "HO2702",
+   "ref_prev_date": "2026-12-25"
   },
   {
    "name": "美天然气",
@@ -252,20 +276,26 @@
    "code": "hf_NG",
    "ref": "12-25 23:00",
    "ref_actual": "12-25 02:44",
-   "gap_min": 1216
+   "gap_min": 1216,
+   "ref_prev": 2.37,
+   "ref_contract": "NG2703",
+   "ref_prev_date": "2026-12-25"
   },
   {
    "name": "美大豆",
    "close": 1275.978,
-   "last": 1275.978,
-   "chg": 0.0,
-   "pct": 0.0,
+   "last": 1275.977,
+   "chg": -0.0009999999999763531,
+   "pct": -7.837125718283177e-05,
    "flag": false,
    "note": "",
    "code": "hf_S",
    "ref": "12-25 23:00",
    "ref_actual": "12-25 02:04",
-   "gap_min": 1256
+   "gap_min": 1256,
+   "ref_prev": 1284.25,
+   "ref_contract": "S2703",
+   "ref_prev_date": "2026-12-25"
   },
   {
    "name": "美豆粕",
@@ -278,7 +308,10 @@
    "code": "hf_SM",
    "ref": "12-25 23:00",
    "ref_actual": "12-25 02:04",
-   "gap_min": 1256
+   "gap_min": 1256,
+   "ref_prev": 346.6,
+   "ref_contract": "SM2703",
+   "ref_prev_date": "2026-12-25"
   },
   {
    "name": "美豆油",
@@ -291,7 +324,10 @@
    "code": "hf_BO",
    "ref": "12-25 23:00",
    "ref_actual": "12-25 02:04",
-   "gap_min": 1256
+   "gap_min": 1256,
+   "ref_prev": 58.49,
+   "ref_contract": "BO2703",
+   "ref_prev_date": "2026-12-25"
   },
   {
    "name": "美原糖",
@@ -304,7 +340,10 @@
    "code": "hf_RS",
    "ref": "12-25 23:00",
    "ref_actual": "12-25 01:59",
-   "gap_min": 1261
+   "gap_min": 1261,
+   "ref_prev": 17.67,
+   "ref_contract": "RS2703",
+   "ref_prev_date": "2026-12-25"
   },
   {
    "name": "美棉花",
@@ -317,7 +356,10 @@
    "code": "hf_CT",
    "ref": "12-25 23:00",
    "ref_actual": "12-25 02:04",
-   "gap_min": 1256
+   "gap_min": 1256,
+   "ref_prev": 89.45,
+   "ref_contract": "CT2703",
+   "ref_prev_date": "2026-12-25"
   },
   {
    "name": "马棕油",
@@ -330,12 +372,15 @@
    "code": "hf_FCPO",
    "ref": "12-25 23:00",
    "ref_actual": "12-24 17:59",
-   "gap_min": 1741
+   "gap_min": 1741,
+   "ref_prev": 4679.0,
+   "ref_contract": "FCPO2703",
+   "ref_prev_date": "2026-12-24"
   },
   {
    "name": "新加坡铁矿石",
    "close": null,
-   "last": null,
+   "last": 85.35,
    "chg": null,
    "pct": null,
    "flag": false,
@@ -343,7 +388,10 @@
    "code": "hf_FEF",
    "ref": null,
    "ref_actual": null,
-   "gap_min": null
+   "gap_min": null,
+   "ref_prev": 85.75,
+   "ref_contract": "FEF2701",
+   "ref_prev_date": "2026-12-25"
   },
   {
    "name": "日橡胶",
@@ -356,7 +404,10 @@
    "code": "hf_RSS3",
    "ref": "12-25 23:00",
    "ref_actual": "12-25 17:29",
-   "gap_min": 331
+   "gap_min": 331,
+   "ref_prev": 467.6,
+   "ref_contract": "RSS32705",
+   "ref_prev_date": "2026-12-25"
   },
   {
    "name": "标准普尔",
